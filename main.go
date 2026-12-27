@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -66,6 +67,10 @@ var homeTemplate = template.Must(template.New("home").Parse(`<!doctype html>
         <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
         <button class="btn-reject" type="submit">Reject</button>
       </form>
+      <form method="POST" action="/recommendations/{{.ID}}/jira">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <button style="background:#2563eb;color:#fff;" type="submit">Create Jira Ticket</button>
+      </form>
     </div>
     {{end}}
   </div>
@@ -103,6 +108,32 @@ func main() {
 	} else {
 		log.Printf("LLM_API_URL not set; using MockLLMClient")
 	}
+
+	// Select Jira client (fallback to mock for local dev).
+	var jira JiraClient = MockJiraClient{}
+	if jiraURL := os.Getenv("JIRA_URL"); jiraURL != "" {
+		jira = NewHTTPJiraClient(
+			jiraURL,
+			os.Getenv("JIRA_EMAIL"),
+			os.Getenv("JIRA_API_TOKEN"),
+			os.Getenv("JIRA_PROJECT_KEY"),
+			os.Getenv("JIRA_ISSUE_TYPE"),
+		)
+		log.Printf("using HTTPJiraClient (%s)", jiraURL)
+	} else {
+		log.Printf("JIRA_URL not set; using MockJiraClient")
+	}
+
+	// Select Slack notifier (fallback to stdout LogNotifier for local dev).
+	var notifier Notifier = LogNotifier{}
+	if slackURL := os.Getenv("SLACK_WEBHOOK_URL"); slackURL != "" {
+		notifier = NewSlackWebhookNotifier(slackURL)
+		log.Printf("using SlackWebhookNotifier")
+	} else {
+		log.Printf("SLACK_WEBHOOK_URL not set; using LogNotifier")
+	}
+	ownerMention := os.Getenv("JIRA_OWNER_SLACK_MENTION")
+	ghWebhookSecret := os.Getenv("GITHUB_WEBHOOK_SECRET")
 
 	executor := NewExecutorFromEnv(os.Getenv("EXECUTE_MODE"))
 
@@ -215,6 +246,87 @@ func main() {
 		}
 
 		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+
+	// Route 3b: Create a Jira ticket for full-stack devs and notify owner on Slack.
+	mux.HandleFunc("POST /recommendations/{id}/jira", func(w http.ResponseWriter, r *http.Request) {
+		if !verifyCSRFToken(r) {
+			http.Error(w, "invalid or missing CSRF token", http.StatusForbidden)
+			return
+		}
+		id := r.PathValue("id")
+		var target Recommendation
+		found := false
+		for _, item := range store.List() {
+			if item.ID == id {
+				target = item
+				found = true
+				break
+			}
+		}
+		if !found {
+			http.Error(w, "recommendation not found", http.StatusNotFound)
+			return
+		}
+
+		ticket, err := jira.CreateTicket(target)
+		if err != nil {
+			http.Error(w, "failed to create jira ticket", http.StatusBadGateway)
+			log.Printf("jira create error for %s: %v", id, err)
+			return
+		}
+		store.SetExecutionResult(id, fmt.Sprintf("Jira ticket created: %s (%s)", ticket.Key, ticket.URL))
+		if err := notifier.NotifyTicketCreated(target, ticket, ownerMention); err != nil {
+			log.Printf("slack notify error for %s: %v", ticket.Key, err)
+		}
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+
+	// Route 3c: GitHub Actions webhook — diagnoses failure and notifies actor on Slack.
+	mux.HandleFunc("POST /webhooks/github-actions", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			http.Error(w, "failed to read body", http.StatusBadRequest)
+			return
+		}
+		if !verifyGitHubSignature(ghWebhookSecret, body, r.Header.Get("X-Hub-Signature-256")) {
+			http.Error(w, "invalid webhook signature", http.StatusUnauthorized)
+			return
+		}
+
+		var ev PipelineEvent
+		if err := json.Unmarshal(body, &ev); err != nil {
+			http.Error(w, "invalid json payload", http.StatusBadRequest)
+			return
+		}
+		if ev.Actor == "" {
+			ev.Actor = "unknown"
+		}
+
+		draft, err := llm.AnalyzeLog(LogEntry{
+			ID:        "gha-" + ev.Workflow,
+			Timestamp: time.Now().UTC(),
+			Namespace: "ci",
+			Pod:       ev.Repo,
+			Level:     "ERROR",
+			Message:   ev.Logs,
+		})
+		if err != nil {
+			draft = RecommendationDraft{Suggestion: "Inspect the failed GitHub Actions step logs in the linked run."}
+		}
+
+		if err := notifier.NotifyPipelineFailure(ev, draft); err != nil {
+			log.Printf("slack pipeline notify error: %v", err)
+			http.Error(w, "failed to notify slack", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"status":     "notified",
+			"actor":      ev.Actor,
+			"suggestion": draft.Suggestion,
+		})
 	})
 
 	// Route 4: API endpoint returning recent logs as JSON.

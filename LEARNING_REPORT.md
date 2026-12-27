@@ -690,3 +690,83 @@ Applying `k8s/` (after updating the image path and creating real secrets via Sec
 - Google SSO / OIDC + RBAC replacing interim Basic Auth.
 - `README.md` quickstart documentation.
 - `docker build` verification and live GKE deployment.
+
+---
+
+# Jira Ticketing, Slack Notifications & GitHub Actions Webhook
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/` | Go: `1.27.5 linux/amd64`*
+
+## 1. What Was Implemented
+1. **Jira Cloud Integration (`jira.go`):**
+   - `JiraClient` interface (`CreateTicket(rec Recommendation) (JiraTicket, error)`).
+   - `HTTPJiraClient` calling Jira REST API v3 `POST /rest/api/3/issue` with Basic Auth (`JIRA_EMAIL`, `JIRA_API_TOKEN`), `JIRA_PROJECT_KEY`, `JIRA_ISSUE_TYPE` (default `Bug`), labels (`sre-agent`, `backend`, `<namespace>`), and ADF description.
+   - `MockJiraClient` fallback when `JIRA_URL` is unset.
+2. **Slack Notification Channel (`slack.go`):**
+   - `Notifier` interface with `NotifyTicketCreated` (pings `JIRA_OWNER_SLACK_MENTION` so you can assign the ticket to the right full-stack developer) and `NotifyPipelineFailure` (pings the GitHub Actions `actor` with cause, run URL, and how to fix it).
+   - `SlackWebhookNotifier` (posts to `SLACK_WEBHOOK_URL` with 5s timeout) and `LogNotifier` fallback.
+3. **Web UI & Webhook Routes (`main.go`, `security.go`):**
+   - Added CSRF-protected **Create Jira Ticket** button (`POST /recommendations/{id}/jira`) on each incident card.
+   - Added `POST /webhooks/github-actions` (body capped at 1 MiB, optional HMAC-SHA256 verification via `GITHUB_WEBHOOK_SECRET` / `X-Hub-Signature-256`) that runs `LLMClient.AnalyzeLog` and notifies the pipeline runner on Slack.
+4. **GitHub Actions Workflow (`.github/workflows/ci.yml`):** Runs `go vet ./...` and `go test -v ./...`, and on failure posts a signed JSON event to `SRE_AGENT_WEBHOOK_URL`.
+5. **Unit Tests (`integrations_test.go`):** Covers `HTTPJiraClient`, `SlackWebhookNotifier`, and `verifyGitHubSignature`.
+
+## 2. Why We Need It
+- Bridges SRE observability to engineering action: backend pod logs become **Jira tickets** assigned by you to full-stack developers, with instant **Slack** alerts.
+- Closes the CI loop: when a **GitHub Actions** pipeline fails, the developer who triggered it immediately receives the diagnosis and suggested fix on Slack.
+
+## 3. Files Created or Modified
+| File | Status | Purpose |
+| :--- | :--- | :--- |
+| `jira.go` | Created | `JiraClient`, `MockJiraClient`, `HTTPJiraClient`, `truncate`. |
+| `slack.go` | Created | `PipelineEvent`, `Notifier`, `LogNotifier`, `SlackWebhookNotifier`. |
+| `integrations_test.go` | Created | `httptest` tests for Jira, Slack, and HMAC signature verification. |
+| `.github/workflows/ci.yml` | Created | CI vet/test workflow + failure webhook alert. |
+| `security.go` | Modified | Added `verifyGitHubSignature` (HMAC-SHA256 + constant-time compare). |
+| `main.go` | Modified | Wired `JiraClient`, `Notifier`, `Create Jira Ticket` UI button, and `POST /webhooks/github-actions`. |
+
+## 4. Exact Code Summary / Key Changes
+- **`jira.go`:** Posts Atlassian Document Format (ADF) JSON to `{JIRA_URL}/rest/api/3/issue` with Basic Auth, labels `["sre-agent", "backend", rec.Namespace]`, and returns `JiraTicket{Key, URL}`.
+- **`slack.go`:** Sends formatted Slack mrkdwn messages containing clickable Jira/GitHub links, owner mention (`JIRA_OWNER_SLACK_MENTION`), pipeline actor (`@actor`), likely cause, and suggested fix.
+- **`security.go`:** `verifyGitHubSignature` computes `sha256=<hex>` HMAC and compares with `subtle.ConstantTimeCompare`.
+- **`main.go`:** Caps webhook body with `io.LimitReader(r.Body, 1<<20)`; validates HMAC when `GITHUB_WEBHOOK_SECRET` is set; returns `202 Accepted` with JSON diagnosis summary.
+
+## 5. How the New Code Works
+1. **Backend Log → Jira → Slack:** Click **Create Jira Ticket** (or POST with CSRF token) → creates Jira ticket → records ticket key/URL in `ExecutionResult` → sends Slack message mentioning `JIRA_OWNER_SLACK_MENTION` to assign it.
+2. **GitHub Actions Failure → Diagnosis → Slack:** Failing job posts `{repo, workflow, actor, status, run_url, logs}` with `X-Hub-Signature-256` → webhook verifies signature → `LLMClient.AnalyzeLog` diagnoses → Slack notifies `@actor` with cause and fix.
+
+## 6. How It Connects to Existing Components
+- Reuses `LLMClient` (`llm.go` / `llm_http.go`), `RecommendationStore` (`store.go`), CSRF helpers (`security.go`), and `Recommendation` (`approvals.go`).
+- `.github/workflows/ci.yml` runs the same `go vet` and `go test` checks verified locally.
+
+## 7. New Go Concepts Introduced
+- **HMAC-SHA256 webhook verification (`crypto/hmac`, `crypto/sha256`).**
+- **Bounded request reads (`io.LimitReader`)** to prevent oversized payload DoS.
+- **Atlassian Document Format (ADF)** JSON payloads for Jira Cloud REST API v3.
+- **External notification interfaces (`JiraClient`, `Notifier`)** with clean mock/stdout fallbacks.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command / Action | Result |
+| :--- | :--- | :--- |
+| Static analysis | `go vet ./...` | **Pass** (0 issues). |
+| Unit tests | `go test -v ./...` | **Pass (15/15)** including `TestHTTPJiraClient_CreateTicket`, `TestSlackWebhookNotifier`, `TestVerifyGitHubSignature` (`0.035s`). |
+| Build | `go build -buildvcs=false -o sre-agent .` | **Pass.** |
+| Workflow YAML | `python3` `yaml.safe_load` on `.github/workflows/ci.yml` | **Pass (`OK ci.yml`).** |
+| Live Jira flow | `POST /recommendations/rec-log-001/jira` with CSRF | **Pass:** `HTTP 303`, mock ticket `MOCK-log-001` logged to Slack. |
+| Live webhook flow | `POST /webhooks/github-actions` (`actor: "sara"`, `OOMKilled`) | **Pass:** `HTTP 202`, JSON fix returned, mock Slack notified `@sara`. |
+
+**Not tested:** Live Jira Cloud API, live Slack Incoming Webhook URL, and live GitHub Actions runner firing against a deployed endpoint.
+
+## 9. Security Considerations
+- **Webhook authentication:** `X-Hub-Signature-256` verified in constant time when `GITHUB_WEBHOOK_SECRET` is set; body capped at `1 MiB`.
+- **CSRF protected:** `POST /recommendations/{id}/jira` requires valid CSRF cookie + form token.
+- **Secrets from env/GitHub Secrets only:** `JIRA_API_TOKEN`, `SLACK_WEBHOOK_URL`, and `GITHUB_WEBHOOK_SECRET` are never hardcoded or logged.
+- **Note for production:** If enabling `UI_USERNAME`/`UI_PASSWORD` Basic Auth, exempt `/webhooks/github-actions` in `withOptionalBasicAuth` (it uses HMAC instead of Basic Auth) and make `GITHUB_WEBHOOK_SECRET` mandatory.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Mapping GitHub usernames (`actor`) to exact Slack user IDs (`<@U...>`) for true DM/mention notifications.
+- `withOptionalBasicAuth` exemption for `/webhooks/github-actions` when Basic Auth is turned on.
+- `docker build` verification and `docker-compose.yml` local stack.
+- `README.md` documenting all env vars (`ES_*`, `LLM_*`, `JIRA_*`, `SLACK_*`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`).

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
+	"strings"
 )
 
 const csrfCookieName = "sre_csrf"
@@ -48,6 +51,20 @@ func verifyCSRFToken(r *http.Request) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(formTok)) == 1
+}
+
+// verifyGitHubSignature validates X-Hub-Signature-256 (sha256=...) when a secret is configured.
+func verifyGitHubSignature(secret string, body []byte, sigHeader string) bool {
+	if secret == "" {
+		return true
+	}
+	if !strings.HasPrefix(sigHeader, "sha256=") {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	expected := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(sigHeader)) == 1
 }
 
 // withSecurityHeaders adds baseline browser security headers to every response.
