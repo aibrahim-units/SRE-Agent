@@ -1,0 +1,220 @@
+# SRE Agent — Learning Report (Steps 1–3)
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/` | Go: `1.27.5 linux/amd64`*
+
+---
+
+## 1. What Was Implemented
+1. **Step 1 — Minimal HTTP Server:** Zero-dependency Go web server with `GET /healthz` and `GET /`.
+2. **Step 2 — Configurable Port & Mock EFK Log Reader:**
+   - Replaced hardcoded `:8080` with `os.Getenv("PORT")` (default `"8090"`).
+   - Added `LogEntry` struct, `LogReader` interface, `MockLogReader`, and `GET /api/logs` (JSON).
+3. **Step 3 — Human-in-the-Loop Approval Queue & SSR Web UI:**
+   - Added thread-safe in-memory `ApprovalStore` (`sync.Mutex`) preventing double-decisions.
+   - Added `html/template` dashboard at `GET /` showing incident cards with **Approve** / **Reject** forms.
+   - Added `POST /recommendations/{id}/{action}` using **Post/Redirect/Get** (`HTTP 303`).
+   - Added `GET /api/recommendations` (JSON) and audit logging to stdout for every decision.
+
+## 2. Why We Need It
+- **Health endpoint (`/healthz`):** Kubernetes/GKE probes require a fast liveness check independent of the UI.
+- **`PORT` environment variable:** Avoids port conflicts locally (`:8080` was already in use) and follows 12-factor / Kubernetes configuration practices.
+- **`LogReader` interface + `MockLogReader`:** Decouples HTTP handlers from the log backend so development/testing runs safely offline before connecting to Elasticsearch (EFK).
+- **Approval Queue + `sync.Mutex` + `ErrAlreadyDecided`:** Enforces human-in-the-loop safety and prevents race conditions or double-approvals when two requests arrive concurrently.
+- **`html/template`:** Automatically escapes log strings to prevent Cross-Site Scripting (XSS).
+
+## 3. Files Created or Modified
+| File | Status | Purpose |
+| :--- | :--- | :--- |
+| `.gitignore` | Created (Step 1) | Ignores compiled binary `sre-agent`, `.env`, and `*.kubeconfig`. |
+| `go.mod` | Created (Step 1) | Declares module `sre-agent` and Go version `1.27` (0 external deps). |
+| `logs.go` | Created (Step 2) | `LogEntry`, `LogReader` interface, and `MockLogReader`. |
+| `approvals.go` | Created (Step 3) | `Recommendation`, `ApprovalStore` (`sync.Mutex`), sentinel errors, and `seedRecommendations`. |
+| `main.go` | Created (Step 1), Modified (Steps 2 & 3) | Entry point, env config, `html/template` UI, HTTP routes, and server startup. |
+| `sre-agent` | Built (Steps 1–3) | Compiled Linux amd64 binary (13 MB in Step 3; ignored by Git). |
+
+## 4. Exact Code Summary / Key Changes
+- **`go.mod`:** `module sre-agent` / `go 1.27`.
+- **`logs.go`:**
+  - `type LogEntry struct { ID, Timestamp, Namespace, Pod, Level, Message }` with `json:"..."` tags.
+  - `type LogReader interface { FetchRecentErrors() ([]LogEntry, error) }`.
+  - `func (m MockLogReader) FetchRecentErrors() ([]LogEntry, error)` returning 3 sample GKE incidents (`payments`, `orders`, `ingress`).
+- **`approvals.go`:**
+  - Sentinel errors: `ErrNotFound`, `ErrAlreadyDecided`.
+  - `type ApprovalStore struct { mu sync.Mutex; items []Recommendation }`.
+  - `List() []Recommendation` returns a defensive copy under lock.
+  - `Decide(id, newStatus string) (Recommendation, error)` validates `Status == "pending"` under lock before mutating status and `UpdatedAt`.
+  - `seedRecommendations(logs []LogEntry) []Recommendation` maps mock logs to proposed `kubectl` fixes (marked `pending`).
+- **`main.go`:**
+  - Imports: `encoding/json`, `errors`, `fmt`, `html/template`, `log`, `net/http`, `os`.
+  - `homeTemplate = template.Must(template.New("home").Parse(...))` (auto-escaped HTML UI).
+  - Routes registered on `http.NewServeMux()`:
+    - `GET /healthz` → `200 OK`, `"ok"`
+    - `GET /` → `homeTemplate.Execute(w, store.List())`
+    - `POST /recommendations/{id}/{action}` → validates action (`approve`/`reject`), calls `store.Decide`, logs `HUMAN DECISION`, redirects with `303 See Other`
+    - `GET /api/logs` → JSON array from `reader.FetchRecentErrors()`
+    - `GET /api/recommendations` → JSON array from `store.List()`
+
+## 5. How the New Code Works
+1. **Startup (`main.go`):** Reads `PORT` (defaults to `"8090"`), instantiates `MockLogReader`, fetches initial logs, seeds `ApprovalStore`, registers 5 HTTP routes on `mux`, and starts `http.ListenAndServe`.
+2. **Viewing Dashboard (`GET /`):** Calls `store.List()` (acquires mutex, copies slice, releases mutex), passes copy to `html/template`, streams escaped HTML to browser.
+3. **Human Decision (`POST /recommendations/{id}/{action}`):** Extracts `{id}` and `{action}` via `r.PathValue(...)`, maps action to `"approved"` / `"rejected"`, calls `store.Decide(id, newStatus)`:
+   - Missing ID → `404 Not Found`
+   - Already decided → `409 Conflict`
+   - Success → logs decision to stdout and returns `303 See Other` (`Location: /`).
+
+## 6. How It Connects to Existing Components
+- `main.go` depends on `LogReader` (from `logs.go`) and `ApprovalStore` / `seedRecommendations` (from `approvals.go`), all sharing `package main`.
+- `approvals.go` consumes `LogEntry` from `logs.go` to seed initial approval items.
+- No database, LLM API, Elasticsearch client, or `kubectl` binary is wired up yet.
+
+## 7. New Go Concepts Introduced
+- **Modules (`go.mod`) & `package main`:** Runnable binary entry point vs. library packages.
+- **Imports (`fmt`, `log`, `net/http`, `os`, `encoding/json`, `errors`, `html/template`, `sync`, `time`):** Standard library only; unused imports fail compilation.
+- **Structs & struct tags (`json:"..."`):** Strongly typed data models with JSON serialization metadata.
+- **Interfaces (`LogReader`):** Implicit satisfaction in Go (no `implements` keyword).
+- **Slices & `make` / `copy`:** Dynamic arrays and defensive copying to prevent unintended mutation.
+- **Concurrency safety (`sync.Mutex` + `defer mu.Unlock()`):** Mutual exclusion across HTTP handler goroutines.
+- **Sentinel errors & `errors.Is`:** Explicit, type-safe error matching without exceptions.
+- **Go 1.22+ `net/http` routing:** Method + path parameters (`POST /recommendations/{id}/{action}` with `r.PathValue`).
+- **Auto-escaped templates (`html/template`)** and **Post/Redirect/Get (`http.StatusSeeOther`)**.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Step | Command / Action | Result |
+| :--- | :--- | :--- |
+| Step 1 build | `go build -buildvcs=false -o sre-agent .` | Pass (`8.4M` binary). |
+| Step 1 smoke test | Started on `:8080` | **Failed to bind:** `listen tcp :8080: bind: address already in use` (led to `PORT` env var fix in Step 2). |
+| Step 2 build | `go build -buildvcs=false -o sre-agent .` | Pass (`9.4M` binary). |
+| Step 2 smoke test | `GET /healthz` and `GET /api/logs` on `:8090` | Pass: `200 OK` (`ok`) and valid JSON array of 3 mock incidents. |
+| Step 3 build | `go build -buildvcs=false -o sre-agent .` | Pass (`13M` binary). |
+| Step 3 E2E test | `GET /` on `:8090` | Pass: HTML rendered cards with `payments`, `Approve`, `Reject`. |
+| Step 3 E2E test | `POST /recommendations/rec-log-001/approve` | Pass: `HTTP 303`. |
+| Step 3 E2E test | Duplicate `POST /recommendations/rec-log-001/approve` | Pass: `HTTP 409`. |
+| Step 3 E2E test | `POST /recommendations/rec-log-002/reject` | Pass: `HTTP 303`. |
+| Step 3 E2E test | `GET /api/recommendations` + audit log check | Pass: statuses `approved`, `rejected`, `pending`; audit lines printed to stdout. |
+
+**Automated unit tests (`go test`):** Not written or executed yet.
+
+## 9. Security Considerations
+**Currently implemented:**
+- **XSS mitigation:** `html/template` auto-escapes log content and commands rendered in HTML.
+- **Dry-run safety:** No `kubectl` command or shell command is executed on approval.
+- **Double-execution guard:** `ErrAlreadyDecided` returns `409 Conflict` on repeat decisions.
+- **Secret hygiene:** `.gitignore` excludes `.env` and `*.kubeconfig`.
+
+**Risks / gaps (must fix before GKE deployment):**
+- **No authentication or authorization:** Anyone reaching the port can approve or reject.
+- **No CSRF protection** on `POST /recommendations/{id}/{action}`.
+- **No command guardrails / allowlist** validating proposed `kubectl` commands yet.
+- **No HTTPS/TLS** (runs plain HTTP locally).
+- **No persistent/tamper-evident audit log** (stdout only; in-memory state resets on restart).
+
+## 10. What Remains Unimplemented (Planned Only)
+- Guardrails validator (strict allowlist/denylist, namespace limits, no destructive verbs without policy).
+- Safe `kubectl` executor (dry-run by default; runs only after explicit human approval).
+- Cloud LLM provider wrapper (structured JSON incident analysis with retries & guardrails).
+- Real Elasticsearch / EFK `LogReader` implementation.
+- Persistent storage (**PostgreSQL** + PgBouncer planned for incident/approval history).
+- Authentication/authorization (SSO/OIDC + RBAC) and CSRF protection.
+- Automated Go unit tests (`*_test.go`), `Dockerfile`, and GKE manifests (`Cilium`/`NetworkPolicy`, gVisor/proxy, probes).
+
+---
+
+# Step 4 — Guardrails Validator, Dry-Run Executor, LLM Interface & Unit Tests
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/` | Go: `1.27.5 linux/amd64`*
+
+## 1. What Was Implemented
+1. **Command Guardrails (`guardrails.go`):** Strict validator (`ValidateCommand`) enforcing allowlist/denylist rules on proposed `kubectl` commands and returning a split argument slice safe for direct execution without a shell.
+2. **Safe Executor (`executor.go`):** `Executor` interface with `DryRunExecutor` (default) and `LiveKubectlExecutor` (enabled only via `EXECUTE_MODE=live`, running `exec.CommandContext` directly without `sh -c`).
+3. **LLM Provider Interface (`llm.go`):** `LLMClient` interface, structured `RecommendationDraft` schema, and `MockLLMClient` (no cloud calls or keys).
+4. **Pipeline Integration (`approvals.go`, `main.go`):**
+   - `buildRecommendations(logs, llm)` generates recommendations via `LLMClient` and auto-rejects any command failing `ValidateCommand` before it enters the queue.
+   - `POST /recommendations/{id}/approve` runs `executor.Execute(r.Context(), rec.Command)` (dry-run by default), saves `ExecutionResult`, and renders it in both the HTML UI and `GET /api/recommendations`.
+   - Dashboard subtitle displays active mode (`dry-run` or `live`).
+5. **Automated Unit Tests (`guardrails_test.go`):** 4 unit tests covering allowlist, denylist/shell injection, dry-run executor, and double-approval prevention.
+
+## 2. Why We Need It
+- **Guardrails:** LLMs can hallucinate or be prompt-injected via malicious pod logs. Validating every proposed command deterministically in Go prevents destructive actions (`delete`, `exec`, `apply`, `kube-system`, `secrets`) and shell injection (`;`, `&&`, `|`, `$(...)`).
+- **Dry-run by default:** Ensures engineers can test the entire approval flow safely without modifying a cluster.
+- **`LLMClient` interface:** Keeps recommendation generation decoupled from the cloud API so swapping `MockLLMClient` for Gemini/OpenAI later only requires one new file and one line in `main.go`.
+- **Unit tests (`go test`):** Prove safety rules hold automatically on every change.
+
+## 3. Files Created or Modified
+| File | Status | Purpose |
+| :--- | :--- | :--- |
+| `guardrails.go` | Created | `ErrCommandBlocked`, `forbiddenShellTokens`, `forbiddenKeywords`, `allowedSubcommands`, `ValidateCommand`. |
+| `executor.go` | Created | `Executor` interface, `DryRunExecutor`, `LiveKubectlExecutor`, `NewExecutorFromEnv`. |
+| `llm.go` | Created | `RecommendationDraft`, `LLMClient` interface, `MockLLMClient`. |
+| `guardrails_test.go` | Created | Unit tests for guardrails, dry-run executor, and `ApprovalStore`. |
+| `approvals.go` | Modified | Added `ExecutionResult` field, `SetExecutionResult`, replaced `seedRecommendations` with `buildRecommendations(logs, llm)`. |
+| `main.go` | Modified | Wired `LLMClient` and `Executor`, updated UI template to show `Mode` and `ExecutionResult`, executed approved items via `executor.Execute`. |
+| `sre-agent` | Rebuilt | Compiled Linux amd64 binary (13 MB). |
+
+## 4. Exact Code Summary / Key Changes
+- **`guardrails.go`:**
+  - Blocks shell metacharacters: `;`, `&&`, `||`, `|`, `` ` ``, `$(`, `>`, `<`, `\n`, `\r`.
+  - Requires `args[0] == "kubectl"`.
+  - Blocks keywords/namespaces anywhere in args: `delete`, `exec`, `apply`, `patch`, `edit`, `drain`, `cordon`, `taint`, `secret`, `secrets`, `kube-system`, `kube-public`.
+  - Allows only subcommands: `get`, `describe`, `logs`, `rollout`, `set`, `scale`.
+- **`executor.go`:**
+  - `NewExecutorFromEnv(mode)` returns `LiveKubectlExecutor{}` only if `EXECUTE_MODE` equals `"live"` (case-insensitive); otherwise `DryRunExecutor{}`.
+  - `LiveKubectlExecutor.Execute` calls `ValidateCommand(cmd)` again right before `exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput()`.
+- **`llm.go`:**
+  - `MockLLMClient.AnalyzeLog` maps `oomkilled` → `set resources ... --limits=memory=1Gi`, `connection refused` → `rollout restart`, default → `rollout status`.
+- **`approvals.go`:**
+  - `buildRecommendations` calls `llm.AnalyzeLog(entry)` and immediately validates `rec.Command` with `ValidateCommand`; invalid commands are stored as `rejected` with the policy reason in `ExecutionResult`.
+- **`main.go`:**
+  - On `approve`, calls `executor.Execute(r.Context(), rec.Command)`, stores result via `store.SetExecutionResult`, logs `HUMAN DECISION: <id> -> <status> | <result>`.
+
+## 5. How the New Code Works
+1. **Startup:** `MockLogReader` → `buildRecommendations(logs, MockLLMClient{})` → `ValidateCommand` checks each command → stored in `ApprovalStore`.
+2. **Approve Flow (`POST /recommendations/{id}/approve`):** `store.Decide` transitions `pending` → `approved` atomically → `executor.Execute` validates the command again and returns `[DRY-RUN] would execute: ...` (or executes `kubectl` if `EXECUTE_MODE=live`) → `store.SetExecutionResult` records output → redirects `303` to `/` where the result is displayed.
+
+## 6. How It Connects to Existing Components
+- `approvals.go` now calls `LLMClient` (`llm.go`) and `ValidateCommand` (`guardrails.go`).
+- `executor.go` calls `ValidateCommand` (`guardrails.go`) as defense-in-depth before any execution.
+- `main.go` wires `LogReader` (`logs.go`), `LLMClient` (`llm.go`), `ApprovalStore` (`approvals.go`), and `Executor` (`executor.go`) together.
+
+## 7. New Go Concepts Introduced
+- **Maps as sets (`map[string]bool`):** Fast O(1) allowlist/denylist lookups.
+- **Error wrapping (`fmt.Errorf("%w: ...", ErrCommandBlocked)`):** Preserves sentinel errors for `errors.Is` while adding context.
+- **String handling (`strings.TrimSpace`, `strings.Fields`, `strings.Contains`, `strings.HasPrefix`, `strings.EqualFold`).**
+- **`context.Context` & `exec.CommandContext`:** Ties subprocess lifetime to the HTTP request so cancelled requests stop hung commands.
+- **Unit testing (`testing` package, `*_test.go`, `go test -v ./...`).**
+- **Anonymous structs** (passing `Mode` + `Items` to `homeTemplate.Execute`).
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Step | Command / Action | Result |
+| :--- | :--- | :--- |
+| Step 4 unit tests | `go test -v ./...` | **Pass (4/4):** `TestValidateCommand_AllowsSafeCommands`, `TestValidateCommand_BlocksUnsafeCommands`, `TestDryRunExecutor`, `TestApprovalStore_PreventsDoubleDecision` (`0.006s`). |
+| Step 4 build | `go build -buildvcs=false -o sre-agent .` | **Pass** (`13M` binary). |
+| Step 4 E2E approve | `POST /recommendations/rec-log-001/approve` on `:8090` | **Pass:** `HTTP 303`. |
+| Step 4 HTML check | `GET /` on `:8090` | **Pass:** displayed `Mode: dry-run` and `Result: [DRY-RUN] would execute: kubectl -n payments set resources deploy/payments-api --limits=memory=1Gi`. |
+| Step 4 JSON & log | `GET /api/recommendations` + stdout log | **Pass:** `execution_result` populated on `rec-log-001`; audit line logged with dry-run output. |
+
+**Not tested:** `LiveKubectlExecutor` against a real GKE cluster (`kubectl` is not installed locally).
+
+## 9. Security Considerations
+**Added in Step 4:**
+- **No shell execution:** `exec.CommandContext(ctx, args[0], args[1:]...)` avoids `/bin/sh -c`, eliminating shell interpretation.
+- **Defense-in-depth:** `ValidateCommand` runs both at queue creation (`buildRecommendations`) and again inside `Executor.Execute`.
+- **Safe default:** `EXECUTE_MODE` defaults to `"dry-run"`.
+- **No hardcoded secrets:** No API keys, tokens, or kubeconfigs exist in code.
+
+**Remaining security gaps (before production GKE):**
+- No authentication/authorization (SSO/OIDC + RBAC) or CSRF tokens yet.
+- `kubectl set resources` / `rollout` allowlist can still affect any non-system namespace until scoped to specific target namespaces/deployments.
+- No HTTPS/TLS or persistent immutable audit log.
+- `MockLLMClient` does not sanitize prompt injection yet (must harden when adding real cloud LLM).
+
+## 10. What Remains Unimplemented (Planned Only)
+- Real Cloud LLM client (Gemini / OpenAI / Anthropic HTTP client reading `LLM_API_KEY` from env + strict JSON schema parsing).
+- Real Elasticsearch / EFK `LogReader` implementation.
+- Persistent storage (**PostgreSQL** + PgBouncer planned).
+- Authentication/authorization (OIDC + RBAC), CSRF protection, and namespace-scoped RBAC `ServiceAccount`.
+- `Dockerfile` and GKE deployment manifests (`NetworkPolicy`, gVisor/proxy, probes).
+- End-to-end HTTP handler tests (`httptest`) and live cluster validation.

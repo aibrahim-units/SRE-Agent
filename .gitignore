@@ -1,0 +1,6 @@
+# Compiled binary
+sre-agent
+
+# Secrets (never commit API keys or kubeconfigs!)
+.env
+*.kubeconfig

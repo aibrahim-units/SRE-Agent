@@ -1,0 +1,189 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"log"
+	"net/http"
+	"os"
+)
+
+// homeTemplate uses html/template so Go automatically escapes user/log text
+// (protecting our Web UI against XSS injection attacks!).
+var homeTemplate = template.Must(template.New("home").Parse(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SRE Agent — Approval Queue</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 32px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
+    h1 { margin-bottom: 4px; }
+    .sub { color: #475569; margin-top: 0; }
+    .card { background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 16px; margin: 14px 0; }
+    .meta { font-size: 13px; color: #475569; margin-bottom: 8px; }
+    code { background: #f1f5f9; padding: 4px 8px; border-radius: 6px; display: inline-block; margin: 6px 0; font-size: 13px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; text-transform: uppercase; }
+    .pending { background: #fef3c7; color: #92400e; }
+    .approved { background: #dcfce7; color: #166534; }
+    .rejected { background: #fee2e2; color: #991b1b; }
+    .actions { margin-top: 10px; display: flex; gap: 8px; }
+    button { border: 0; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .btn-approve { background: #16a34a; color: #fff; }
+    .btn-reject { background: #dc2626; color: #fff; }
+    .links { font-size: 13px; margin-top: 20px; color: #475569; }
+  </style>
+</head>
+<body>
+  <h1>GKE + EFK SRE Agent</h1>
+  <p class="sub">Step 4 — Guardrailed LLM + Approval Queue (Mode: <strong>{{.Mode}}</strong>)</p>
+
+  {{range .Items}}
+  <div class="card">
+    <div class="meta">
+      <strong>{{.Namespace}}</strong> / {{.Pod}} &middot;
+      Risk: <strong>{{.Risk}}</strong> &middot;
+      <span class="badge {{.Status}}">{{.Status}}</span>
+    </div>
+    <div><strong>Issue:</strong> {{.Issue}}</div>
+    <div><strong>Suggested Fix:</strong> {{.Suggestion}}</div>
+    <div><code>{{.Command}}</code></div>
+    {{if .ExecutionResult}}
+    <div><small><strong>Result:</strong> {{.ExecutionResult}}</small></div>
+    {{end}}
+    {{if eq .Status "pending"}}
+    <div class="actions">
+      <form method="POST" action="/recommendations/{{.ID}}/approve">
+        <button class="btn-approve" type="submit">Approve</button>
+      </form>
+      <form method="POST" action="/recommendations/{{.ID}}/reject">
+        <button class="btn-reject" type="submit">Reject</button>
+      </form>
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+
+  <div class="links">
+    API: <a href="/healthz">/healthz</a> &middot;
+    <a href="/api/logs">/api/logs</a> &middot;
+    <a href="/api/recommendations">/api/recommendations</a>
+  </div>
+</body>
+</html>`))
+
+func main() {
+	// Read PORT from environment so we don't collide with other apps on :8080.
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8090"
+	}
+
+	// Today we use MockLogReader + MockLLMClient. Swap these lines when connecting EFK & cloud LLM.
+	var reader LogReader = MockLogReader{}
+	var llm LLMClient = MockLLMClient{}
+	executor := NewExecutorFromEnv(os.Getenv("EXECUTE_MODE"))
+
+	logs, err := reader.FetchRecentErrors()
+	if err != nil {
+		log.Fatalf("failed to load initial logs: %v", err)
+	}
+	store := NewApprovalStore(buildRecommendations(logs, llm))
+
+	// mux = "multiplexer" (a router that matches URL paths to handler functions).
+	mux := http.NewServeMux()
+
+	// Route 1: Health check (Kubernetes/GKE calls this to know our pod is alive).
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprintln(w, "ok")
+	})
+
+	// Route 2: Home page (Server-Side Rendering with auto-escaped html/template).
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		view := struct {
+			Mode  string
+			Items []Recommendation
+		}{
+			Mode:  executor.Mode(),
+			Items: store.List(),
+		}
+		if err := homeTemplate.Execute(w, view); err != nil {
+			log.Printf("template render error: %v", err)
+		}
+	})
+
+	// Route 3: Approve or Reject a recommendation (Post/Redirect/Get pattern).
+	mux.HandleFunc("POST /recommendations/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		action := r.PathValue("action")
+
+		var newStatus string
+		switch action {
+		case "approve":
+			newStatus = "approved"
+		case "reject":
+			newStatus = "rejected"
+		default:
+			http.Error(w, "invalid action", http.StatusBadRequest)
+			return
+		}
+
+		rec, err := store.Decide(id, newStatus)
+		if errors.Is(err, ErrNotFound) {
+			http.Error(w, "recommendation not found", http.StatusNotFound)
+			return
+		}
+		if errors.Is(err, ErrAlreadyDecided) {
+			http.Error(w, "recommendation already decided", http.StatusConflict)
+			return
+		}
+
+		if newStatus == "approved" {
+			result, execErr := executor.Execute(r.Context(), rec.Command)
+			if execErr != nil {
+				result = "EXECUTION ERROR: " + execErr.Error()
+				log.Printf("EXECUTION BLOCKED/FAILED: %s -> %v", rec.ID, execErr)
+			}
+			store.SetExecutionResult(rec.ID, result)
+			log.Printf("HUMAN DECISION: %s -> %s | %s", rec.ID, rec.Status, result)
+		} else {
+			log.Printf("HUMAN DECISION: %s -> %s (cmd=%q)", rec.ID, rec.Status, rec.Command)
+		}
+
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+
+	// Route 4: API endpoint returning recent logs as JSON.
+	mux.HandleFunc("GET /api/logs", func(w http.ResponseWriter, r *http.Request) {
+		entries, err := reader.FetchRecentErrors()
+		if err != nil {
+			http.Error(w, "failed to read logs", http.StatusInternalServerError)
+			log.Printf("log reader error: %v", err)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(entries); err != nil {
+			log.Printf("json encode error: %v", err)
+		}
+	})
+
+	// Route 5: API endpoint returning approval queue as JSON.
+	mux.HandleFunc("GET /api/recommendations", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(store.List()); err != nil {
+			log.Printf("json encode error: %v", err)
+		}
+	})
+
+	addr := ":" + port
+	log.Printf("sre-agent listening on http://localhost%s", addr)
+
+	// Start the HTTP server. If it fails, log the error and exit.
+	if err := http.ListenAndServe(addr, mux); err != nil {
+		log.Fatalf("server error: %v", err)
+	}
+}
