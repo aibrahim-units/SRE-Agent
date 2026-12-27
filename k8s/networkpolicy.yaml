@@ -1,0 +1,39 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sre-agent-policy
+  namespace: sre-agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sre-agent
+  policyTypes:
+    - Ingress
+    - Egress
+  # Allow HTTP traffic on 8090 only from same namespace or ingress controllers.
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: sre-agent
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8090
+  egress:
+    # DNS resolution
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Elasticsearch (adjust namespace/port to match your EFK stack)
+    - ports:
+        - protocol: TCP
+          port: 9200
+    # HTTPS egress for GKE API server and Cloud LLM API (narrow CIDR in prod)
+    - ports:
+        - protocol: TCP
+          port: 443

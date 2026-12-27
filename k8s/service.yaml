@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sre-agent
+  namespace: sre-agent
+  labels:
+    app.kubernetes.io/name: sre-agent
+spec:
+  # Keep ClusterIP (internal only) until authentication/OIDC is in place.
+  # Access locally via: kubectl -n sre-agent port-forward svc/sre-agent 8090:8090
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sre-agent
+  ports:
+    - name: http
+      port: 8090
+      targetPort: http

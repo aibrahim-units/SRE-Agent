@@ -374,3 +374,78 @@
 - Authentication/authorization (OIDC + RBAC) and CSRF protection.
 - `http.Server.Shutdown(ctx)` for draining active HTTP requests on `SIGTERM`.
 - End-to-end `docker build` verification and live GKE/EFK integration test.
+
+---
+
+# Hardened GKE Deployment Manifests
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/`*
+
+## 1. What Was Implemented
+Added 7 Kubernetes YAML manifests under `k8s/` (11 resources total) for deploying the SRE Agent safely to GKE:
+1. `k8s/namespace.yaml` — isolated `sre-agent` namespace.
+2. `k8s/rbac.yaml` — `ServiceAccount`, read-only `ClusterRole` (excludes `secrets`), `ClusterRoleBinding`, and namespace-scoped `Role` / `RoleBinding` example for `payments`.
+3. `k8s/configmap.yaml` — non-secret configuration (`PORT`, `EXECUTE_MODE: "dry-run"`, `POLL_INTERVAL`, `ES_INDEX`, `LLM_MODEL`).
+4. `k8s/secret.example.yaml` — placeholder template only (no real secrets).
+5. `k8s/deployment.yaml` — non-root hardened `Deployment` with `readOnlyRootFilesystem`, dropped capabilities, `seccompProfile: RuntimeDefault`, `/healthz` probes, and `64Mi`/`256Mi` RAM limits.
+6. `k8s/service.yaml` — internal `ClusterIP` service on port `8090`.
+7. `k8s/networkpolicy.yaml` — restricts ingress (`8090`) and egress (DNS `53`, Elasticsearch `9200`, HTTPS `443`).
+
+## 2. Why We Need It
+- Prepares the Go container for GKE using **least privilege** from day one (no root, no `secrets` read access, internal-only Service, restricted egress).
+- Keeps `EXECUTE_MODE` set to `"dry-run"` by default even when deployed.
+- Aligns with the v2 architecture plan (optional `runtimeClassName: gvisor` comment and `ClusterIP` until OIDC auth is added).
+
+## 3. Files Created or Modified
+| File | Status | Resources |
+| :--- | :--- | :--- |
+| `k8s/namespace.yaml` | Created | `Namespace` |
+| `k8s/rbac.yaml` | Created | `ServiceAccount`, `ClusterRole`, `ClusterRoleBinding`, `Role`, `RoleBinding` |
+| `k8s/configmap.yaml` | Created | `ConfigMap` |
+| `k8s/secret.example.yaml` | Created | `Secret` (template placeholders only) |
+| `k8s/deployment.yaml` | Created | `Deployment` |
+| `k8s/service.yaml` | Created | `Service` |
+| `k8s/networkpolicy.yaml` | Created | `NetworkPolicy` |
+
+## 4. Exact Code Summary / Key Changes
+- **RBAC:** Cluster-wide read-only on `pods`, `pods/log`, `events`, `services`, `endpoints`, `deployments`, `replicasets`; write verbs (`get`, `patch`, `update`) scoped strictly to `deployments` in `payments`.
+- **Pod Security:** `runAsNonRoot: true`, `runAsUser: 65532`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`, `seccompProfile.type: RuntimeDefault`.
+- **Resources & Probes:** `requests: 50m/64Mi`, `limits: 250m/256Mi`; `livenessProbe` and `readinessProbe` target `GET /healthz` on port `http` (`8090`).
+- **Networking:** `Service` is `ClusterIP` (not `LoadBalancer`). `NetworkPolicy` allows ingress `8090` from `sre-agent` and `ingress-nginx` namespaces and egress only on `53`, `9200`, and `443`.
+
+## 5. How the New Code Works
+Applying `k8s/` (after updating the image path and creating real secrets via Secret Manager / External Secrets Operator) creates the namespace, least-privilege identity, config, hardened pod, internal service, and firewall policy.
+
+## 6. How It Connects to Existing Components
+- `ConfigMap` / `Secret` keys match the exact env vars read in `main.go` (`PORT`, `EXECUTE_MODE`, `POLL_INTERVAL`, `ES_URL`, `ES_INDEX`, `ES_API_KEY`, `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL`).
+- Probes call `GET /healthz` implemented in `main.go`.
+- Non-root UID `65532` matches `gcr.io/distroless/static-debian12:nonroot` in `Dockerfile`.
+
+## 7. New Concepts Introduced
+- **Least-privilege Kubernetes RBAC:** Cluster-wide read-only vs. namespace-scoped write `Role`.
+- **Pod Security Context & Seccomp:** Dropping Linux capabilities and mounting root filesystem read-only.
+- **Liveness vs. Readiness Probes:** Restart unhealthy pods vs. gate Service traffic until ready.
+- **`NetworkPolicy`:** Pod-level L3/L4 firewall rules (enforced by GKE Dataplane V2 / Cilium).
+- **`ClusterIP` + `port-forward`:** Internal access until auth/OIDC is configured.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| YAML syntax validation | `python3` `yaml.safe_load_all` across `k8s/*.yaml` | **Pass (7/7 files, 11 resources).** |
+
+**Not tested:** `kubectl apply --dry-run=server` (no `kubectl` or GKE cluster access locally) and `docker build`.
+
+## 9. Security Considerations
+- **No real secrets committed:** `k8s/secret.example.yaml` contains only `REPLACE_WITH_...` placeholders.
+- **No `secrets` RBAC access:** `sre-agent-reader` explicitly omits Kubernetes `Secret` resources.
+- **NetworkPolicy egress hardening note:** Port `443` currently has no CIDR restriction; narrow it to your GKE API server + approved LLM endpoint/proxy in production (e.g., via Cilium L7 FQDN policies).
+- **Live `kubectl` note:** The distroless runtime image does **not** include the `kubectl` binary. When switching to live remediation, either call the Kubernetes API directly via `client-go` or build a minimal image containing `kubectl` pinned by checksum.
+
+## 10. What Remains Unimplemented (Planned Only)
+- **PostgreSQL persistence store** (next task!).
+- Authentication/authorization (OIDC + RBAC) and CSRF protection.
+- External Secrets Operator / GCP Secret Manager manifest.
+- Optional GKE Sandbox (`runtimeClassName: gvisor`) and L7 egress proxy.
+- `http.Server.Shutdown(ctx)` graceful HTTP request draining.

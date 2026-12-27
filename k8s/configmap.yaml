@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sre-agent-config
+  namespace: sre-agent
+data:
+  PORT: "8090"
+  # Keep dry-run until RBAC, auth, and audit storage are verified.
+  EXECUTE_MODE: "dry-run"
+  POLL_INTERVAL: "30s"
+  ES_INDEX: "logs-*"
+  # Leave ES_URL / LLM_API_URL empty to run in mock mode.
+  ES_URL: ""
+  LLM_API_URL: ""
+  LLM_MODEL: "gpt-4o-mini"
