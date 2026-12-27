@@ -42,7 +42,21 @@ var homeTemplate = template.Must(template.New("home").Parse(`<!doctype html>
 </head>
 <body>
   <h1>GKE + EFK SRE Agent</h1>
-  <p class="sub">Step 4 — Guardrailed LLM + Approval Queue (Mode: <strong>{{.Mode}}</strong>)</p>
+  <p class="sub">
+    Agent Mode: <strong>{{.AgentMode}}</strong>
+    {{if eq .AgentMode "ticket"}}(Manual DevOps — Jira tickets only; execution paused){{else}}(On-Call / Vacation SRE — HITL approval execution enabled){{end}}
+    &middot; Executor: <strong>{{.Mode}}</strong>
+  </p>
+  <form method="POST" action="/mode" style="margin-bottom:14px;">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    {{if eq .AgentMode "ticket"}}
+      <input type="hidden" name="mode" value="sre">
+      <button style="background:#7c3aed;color:#fff;" type="submit">Switch to SRE (Vacation) Mode</button>
+    {{else}}
+      <input type="hidden" name="mode" value="ticket">
+      <button style="background:#334155;color:#fff;" type="submit">Switch to Ticket (DevOps) Mode</button>
+    {{end}}
+  </form>
 
   {{range .Items}}
   <div class="card">
@@ -136,6 +150,8 @@ func main() {
 	ghWebhookSecret := os.Getenv("GITHUB_WEBHOOK_SECRET")
 
 	executor := NewExecutorFromEnv(os.Getenv("EXECUTE_MODE"))
+	agentMode := NewModeController(os.Getenv("AGENT_MODE"))
+	log.Printf("agent operating mode: %s (executor=%s)", agentMode.Get(), executor.Mode())
 
 	// Run initial poll synchronously so the UI starts populated.
 	pollInterval := 30 * time.Second
@@ -191,16 +207,42 @@ func main() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		view := struct {
 			Mode      string
+			AgentMode string
 			CSRFToken string
 			Items     []Recommendation
 		}{
 			Mode:      executor.Mode(),
+			AgentMode: agentMode.Get(),
 			CSRFToken: csrfToken,
 			Items:     store.List(),
 		}
 		if err := homeTemplate.Execute(w, view); err != nil {
 			log.Printf("template render error: %v", err)
 		}
+	})
+
+	// Route 2b: Switch between "ticket" (manual DevOps) and "sre" (vacation) modes.
+	mux.HandleFunc("POST /mode", func(w http.ResponseWriter, r *http.Request) {
+		if !verifyCSRFToken(r) {
+			http.Error(w, "invalid or missing CSRF token", http.StatusForbidden)
+			return
+		}
+		target := r.FormValue("mode")
+		if err := agentMode.Set(target); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		log.Printf("AGENT MODE SWITCHED -> %s", agentMode.Get())
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+
+	// Route 2c: Read current agent operating mode as JSON.
+	mux.HandleFunc("GET /api/mode", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"mode":     agentMode.Get(),
+			"executor": executor.Mode(),
+		})
 	})
 
 	// Route 3: Approve or Reject a recommendation (CSRF-protected Post/Redirect/Get).
@@ -211,6 +253,11 @@ func main() {
 		}
 		id := r.PathValue("id")
 		action := r.PathValue("action")
+
+		if action == "approve" && agentMode.Get() != ModeSRE {
+			http.Error(w, "agent is in ticket mode; switch to sre mode to execute approved fixes", http.StatusConflict)
+			return
+		}
 
 		var newStatus string
 		switch action {

@@ -5,6 +5,8 @@ metadata:
   namespace: sre-agent
 data:
   PORT: "8090"
+  # "ticket" = manual DevOps mode (Jira tickets only); "sre" = vacation/on-call HITL execution.
+  AGENT_MODE: "ticket"
   # Keep dry-run until RBAC, auth, and audit storage are verified.
   EXECUTE_MODE: "dry-run"
   POLL_INTERVAL: "30s"

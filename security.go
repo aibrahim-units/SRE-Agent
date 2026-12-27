@@ -78,7 +78,7 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 }
 
 // withOptionalBasicAuth enforces HTTP Basic Auth when username and password are set,
-// while always keeping GET /healthz open for Kubernetes liveness/readiness probes.
+// while keeping /healthz (K8s probes) and /webhooks/github-actions (HMAC auth) exempt.
 func withOptionalBasicAuth(username, password string, next http.Handler) http.Handler {
 	if username == "" || password == "" {
 		return next
@@ -87,7 +87,7 @@ func withOptionalBasicAuth(username, password string, next http.Handler) http.Ha
 	wantPass := []byte(password)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/webhooks/github-actions" {
 			next.ServeHTTP(w, r)
 			return
 		}

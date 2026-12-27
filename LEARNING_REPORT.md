@@ -770,3 +770,80 @@ Applying `k8s/` (after updating the image path and creating real secrets via Sec
 - `withOptionalBasicAuth` exemption for `/webhooks/github-actions` when Basic Auth is turned on.
 - `docker build` verification and `docker-compose.yml` local stack.
 - `README.md` documenting all env vars (`ES_*`, `LLM_*`, `JIRA_*`, `SLACK_*`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`).
+
+---
+
+# Runtime Mode Switcher (`ticket` vs `sre`) & Webhook Basic Auth Exemption
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/` | Go: `1.27.5 linux/amd64`*
+
+## 1. What Was Implemented
+1. **Thread-Safe Mode Switcher (`mode.go`):**
+   - `ModeTicket` (`"ticket"` — default DevOps mode): Jira tickets & manual investigation; **blocks** remediation execution.
+   - `ModeSRE` (`"sre"` — vacation / on-call mode): enables HITL approval execution (still gated by `ValidateCommand` guardrails and `EXECUTE_MODE`).
+   - `ModeController` protected by `sync.RWMutex` with `Get()` and `Set(mode)` (rejecting unknown values with `ErrInvalidMode`).
+2. **UI Toggle & API (`main.go`, `k8s/configmap.yaml`):**
+   - Added `AGENT_MODE` env var (default `"ticket"` in both Go and `k8s/configmap.yaml`).
+   - Added CSRF-protected toggle button in the dashboard (`POST /mode`) and read endpoint (`GET /api/mode`).
+   - `POST /recommendations/{id}/approve` returns `409 Conflict` whenever the agent is in `ticket` mode.
+3. **Webhook Basic Auth Exemption (`security.go`):**
+   - Exempted `/webhooks/github-actions` from `withOptionalBasicAuth` because it authenticates using HMAC-SHA256 (`X-Hub-Signature-256`).
+4. **Unit Tests (`mode_test.go`):** Tests default mode, switching `ticket` ↔ `sre`, rejecting invalid modes, and Basic Auth exemption for `/webhooks/github-actions`.
+
+## 2. Why We Need It
+- Matches real DevOps workflows: investigate manually first using Jira tickets during normal workdays, and toggle on SRE remediation mode cleanly when on vacation or on call — with zero redeployment.
+- Fixing the Basic Auth exemption prevents GitHub Actions webhooks from getting `401 Unauthorized` when `UI_USERNAME`/`UI_PASSWORD` are enabled.
+
+## 3. Files Created or Modified
+| File | Status | Purpose |
+| :--- | :--- | :--- |
+| `mode.go` | Created | `ModeTicket`, `ModeSRE`, `ErrInvalidMode`, `ModeController` (`sync.RWMutex`). |
+| `mode_test.go` | Created | Unit tests for `ModeController` and Basic Auth webhook exemption. |
+| `main.go` | Modified | Added `AGENT_MODE`, mode toggle UI, `POST /mode`, `GET /api/mode`, and `ticket`-mode gate on `/approve`. |
+| `security.go` | Modified | Exempted `/webhooks/github-actions` from `withOptionalBasicAuth`. |
+| `k8s/configmap.yaml` | Modified | Added `AGENT_MODE: "ticket"`. |
+
+## 4. Exact Code Summary / Key Changes
+- **`mode.go`:** `NewModeController(initial)` defaults to `"ticket"` unless `initial == "sre"`. `Set` validates strictly against `ticket`/`sre`.
+- **`main.go`:** `POST /mode` requires CSRF token, calls `agentMode.Set`, logs `AGENT MODE SWITCHED -> <mode>`, redirects `303`. `POST /recommendations/{id}/approve` rejects with `409 Conflict` if `agentMode.Get() != ModeSRE`.
+- **`security.go`:** `if r.URL.Path == "/healthz" || r.URL.Path == "/webhooks/github-actions"`.
+
+## 5. How the New Code Works
+- Starts in `ticket` mode by default (`AGENT_MODE=ticket`).
+- Clicking **Switch to SRE (Vacation) Mode** flips `ModeController` to `sre` immediately across all goroutines.
+- Clicking **Switch to Ticket (DevOps) Mode** pauses all remediation execution again immediately.
+
+## 6. How It Connects to Existing Components
+- `ModeController` gates `POST /recommendations/{id}/approve` right before `store.Decide` and `executor.Execute`.
+- Uses the same CSRF protection (`verifyCSRFToken`) as Approve/Reject/Jira forms.
+- `k8s/configmap.yaml` sets `AGENT_MODE: "ticket"` as the cluster default.
+
+## 7. New Go Concepts Introduced
+- **Read-Write Mutex (`sync.RWMutex`):** Allows many concurrent readers (`RLock`) while keeping writes (`Lock`) exclusive.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command / Action | Result |
+| :--- | :--- | :--- |
+| Static analysis | `go vet ./...` | **Pass** (0 issues). |
+| Unit tests | `go test -v ./...` | **Pass (17/17)** including `TestModeController` and `TestOptionalBasicAuth_ExemptsGitHubWebhook` (`0.022s`). |
+| Build | `go build -buildvcs=false -o sre-agent .` | **Pass.** |
+| Live default mode | `GET /api/mode` | **Pass:** `{"executor":"dry-run","mode":"ticket"}`. |
+| Live approve gate | `POST /recommendations/rec-log-001/approve` in `ticket` mode | **Pass:** `HTTP 409`. |
+| Live mode switch | `POST /mode` (`mode=sre`) | **Pass:** `HTTP 303`, logged `AGENT MODE SWITCHED -> sre`. |
+| Live approve after switch | `POST /recommendations/rec-log-001/approve` in `sre` mode | **Pass:** `HTTP 303`, logged `[DRY-RUN]`. |
+
+**Not tested:** Persisting the active mode in PostgreSQL across pod restarts (currently in-memory, initialized from `AGENT_MODE`).
+
+## 9. Security Considerations
+- **Safe default:** `AGENT_MODE` defaults to `"ticket"` (manual investigation only; execution blocked).
+- **CSRF protected:** Switching modes via `POST /mode` requires a valid CSRF cookie and form token.
+- **Audit logged:** Every mode switch is logged to stdout.
+- **Reminder:** Make sure `GITHUB_WEBHOOK_SECRET` is set in production whenever exposing `/webhooks/github-actions`.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Persisting `agentMode` in PostgreSQL so a pod restart preserves Vacation/SRE mode automatically.
+- Mapping GitHub usernames (`actor`) to Slack user IDs (`<@U...>`) for direct DM/mentions.
+- `docker build` verification and `docker-compose.yml` local stack.
+- `README.md` documenting all environment variables and operating modes.
