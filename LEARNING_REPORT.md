@@ -612,3 +612,81 @@ Applying `k8s/` (after updating the image path and creating real secrets via Sec
 - Google SSO / OIDC + RBAC replacing interim Basic Auth.
 - `Secure: true` cookie toggle for HTTPS production deployments.
 - `docker build` verification and live GKE deployment/integration tests.
+
+---
+
+# PostgreSQL `pgx/v5` Adapter (`PostgresStore`)
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/` | Go: `1.27.5 linux/amd64`*
+
+## 1. What Was Implemented
+1. **`github.com/jackc/pgx/v5` (`v5.14.1`) added** to `go.mod` / `go.sum` (first external dependency).
+2. **`PostgresStore` (`postgres_store.go`):** Full `RecommendationStore` implementation backed by `pgxpool.Pool`:
+   - `NewPostgresStore(ctx, databaseURL)` parses DSN, caps `MaxConns = 10`, enables `QueryExecModeSimpleProtocol` (PgBouncer transaction pooling safe), and pings with a 5s timeout.
+   - `List()`, `HasLogID(logID)`, `AddIfNew(rec)`, `Decide(id, newStatus)`, `SetExecutionResult(id, result)`, and `Close()`.
+   - Atomic SQL transactions insert corresponding rows into the partitioned `audit_events` table alongside every creation, decision, and execution result.
+3. **Store Factory Updated (`store.go`, `main.go`):** `NewStoreFromEnv(ctx, databaseURL)` now returns a real `*PostgresStore` + cleanup closure when `DATABASE_URL` is set (still failing fast if invalid/unreachable — never silently downgrading to memory).
+4. **Dockerfile Updated:** Copies `go.sum` and runs `go mod download` for cached container builds.
+5. **Unit Test Updated (`store_test.go`):** Verifies empty DSN returns `memory` store and invalid DSN returns a real parse error.
+
+## 2. Why We Need It
+- Moves the SRE Agent from volatile RAM to durable, multi-replica-safe **PostgreSQL** storage.
+- `ON CONFLICT (log_id) DO NOTHING` and `WHERE id = $1 AND status = 'pending'` eliminate race conditions even when multiple pods run concurrently.
+- `QueryExecModeSimpleProtocol` avoids prepared-statement conflicts behind **PgBouncer** transaction pooling.
+
+## 3. Files Created or Modified
+| File | Status | Purpose |
+| :--- | :--- | :--- |
+| `postgres_store.go` | Created | `pgxpool`-backed `PostgresStore` implementing `RecommendationStore`. |
+| `go.mod` / `go.sum` | Modified / Created | Added `github.com/jackc/pgx/v5 v5.14.1` and transitive dependencies. |
+| `store.go` | Modified | Removed `ErrPostgresDriverMissing`; `NewStoreFromEnv` now connects `PostgresStore` and returns cleanup func. |
+| `store_test.go` | Modified | Updated signature and tested empty vs. invalid `DATABASE_URL`. |
+| `main.go` | Modified | Moved `signal.NotifyContext` above store init and added `defer closeStore()`. |
+| `Dockerfile` | Modified | Added `COPY go.mod go.sum ./` and `RUN go mod download`. |
+| `sre-agent` | Rebuilt | Compiled Linux amd64 binary (20 MB; ignored by Git). |
+
+## 4. Exact Code Summary / Key Changes
+- **`NewPostgresStore`:** Sets `cfg.MaxConns = 10`, `cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol`, verifies with `pool.Ping`.
+- **`AddIfNew`:** Transaction runs `INSERT ... ON CONFLICT (log_id) DO NOTHING`; if `RowsAffected() > 0`, inserts `created_<status>` into `audit_events`.
+- **`Decide`:** Transaction runs `UPDATE recommendations SET status = $2, updated_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING ...`. If `pgx.ErrNoRows`, checks `EXISTS` to return `ErrAlreadyDecided` vs. `ErrNotFound`; on success, inserts `decision_<status>` into `audit_events`.
+- **`SetExecutionResult`:** Transaction updates `execution_result` and appends `execution_result` row to `audit_events`.
+
+## 5. How the New Code Works
+- With `DATABASE_URL` empty → uses in-memory `ApprovalStore` (zero setup for local dev).
+- With `DATABASE_URL` set → connects via `pgxpool`, verifies connectivity with `Ping`, persists all recommendations and audit events transactionally, and closes the pool cleanly via `defer closeStore()` on `SIGINT`/`SIGTERM`.
+
+## 6. How It Connects to Existing Components
+- `PostgresStore` implements `RecommendationStore` (`store.go`) and writes directly to the schema in `migrations/001_init.sql`.
+- `Poller` (`poller.go`) and HTTP handlers (`main.go`) required zero logic changes.
+
+## 7. New Go Concepts Introduced
+- **External dependencies (`go get`, `go mod tidy`, `go.sum`).**
+- **Connection pooling (`pgxpool.Pool`)** and `defer closeStore()`.
+- **Parameterized SQL (`$1, $2, ...`)** preventing SQL injection.
+- **Database transactions (`pool.Begin`, `defer tx.Rollback`, `tx.Commit`).**
+- **Atomic conditional updates (`INSERT ... ON CONFLICT DO NOTHING`, `UPDATE ... WHERE status = 'pending' RETURNING`).**
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Dependency resolution | `go get github.com/jackc/pgx/v5 && go mod tidy` | **Pass** (`pgx/v5 v5.14.1`). |
+| Static analysis | `go vet ./...` | **Pass** (0 issues). |
+| Unit tests | `go test -v ./...` | **Pass (12/12)** including updated `TestNewStoreFromEnv` (`0.025s`). |
+| Build | `go build -buildvcs=false -o sre-agent .` | **Pass** (`20M` binary). |
+
+**Not tested:** End-to-end queries against a live PostgreSQL server (no PostgreSQL instance running locally in this session).
+
+## 9. Security Considerations
+- **SQL injection prevention:** Every query uses parameterized placeholders (`$1`, `$2`, ...); zero string concatenation of user or log input.
+- **No silent downgrade:** Invalid or unreachable `DATABASE_URL` fails startup immediately.
+- **Transactional audit trail:** Every state change writes its corresponding `audit_events` row atomically inside the same database transaction.
+- **Secrets hygiene:** `DATABASE_URL` is read only from environment variables and never logged.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Live integration test running `migrations/001_init.sql` + `PostgresStore` against a real PostgreSQL / Cloud SQL instance.
+- Automated migration runner on startup (or dedicated Kubernetes init/Job).
+- Google SSO / OIDC + RBAC replacing interim Basic Auth.
+- `README.md` quickstart documentation.
+- `docker build` verification and live GKE deployment.

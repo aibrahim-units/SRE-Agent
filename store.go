@@ -1,17 +1,12 @@
 package main
 
 import (
-	"errors"
-	"fmt"
+	"context"
 	"strings"
 )
 
-// ErrPostgresDriverMissing is returned when DATABASE_URL is configured but the
-// binary has not yet been compiled with a PostgreSQL driver (e.g., github.com/jackc/pgx/v5).
-var ErrPostgresDriverMissing = errors.New("postgresql driver not compiled into this build")
-
 // RecommendationStore abstracts persistence for approval queue items.
-// Today: in-memory ApprovalStore. Next: pgx/v5-backed PostgresStore using migrations/001_init.sql.
+// Uses in-memory ApprovalStore locally, or PostgresStore when DATABASE_URL is set.
 type RecommendationStore interface {
 	List() []Recommendation
 	HasLogID(logID string) bool
@@ -20,12 +15,16 @@ type RecommendationStore interface {
 	SetExecutionResult(id, result string)
 }
 
-// NewStoreFromEnv returns the in-memory ApprovalStore when databaseURL is empty.
-// If databaseURL is set, it returns ErrPostgresDriverMissing explicitly rather than
-// silently dropping persistence.
-func NewStoreFromEnv(databaseURL string) (RecommendationStore, string, error) {
+// NewStoreFromEnv returns the in-memory ApprovalStore when databaseURL is empty,
+// or connects a pgxpool-backed PostgresStore when DATABASE_URL is provided.
+// The returned cleanup function closes any open database pool.
+func NewStoreFromEnv(ctx context.Context, databaseURL string) (RecommendationStore, string, func(), error) {
 	if strings.TrimSpace(databaseURL) == "" {
-		return NewApprovalStore(nil), "memory", nil
+		return NewApprovalStore(nil), "memory", func() {}, nil
 	}
-	return nil, "", fmt.Errorf("%w: add pgx/v5 adapter to connect to DATABASE_URL", ErrPostgresDriverMissing)
+	pgStore, err := NewPostgresStore(ctx, databaseURL)
+	if err != nil {
+		return nil, "", func() {}, err
+	}
+	return pgStore, "postgres", pgStore.Close, nil
 }

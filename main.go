@@ -116,10 +116,14 @@ func main() {
 		}
 	}
 
-	store, backend, err := NewStoreFromEnv(os.Getenv("DATABASE_URL"))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	store, backend, closeStore, err := NewStoreFromEnv(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		log.Fatalf("store init error: %v", err)
 	}
+	defer closeStore()
 	log.Printf("using %s store", backend)
 
 	poller := &Poller{
@@ -134,8 +138,6 @@ func main() {
 		log.Printf("initial poll added %d recommendation(s)", added)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	go poller.Run(ctx)
 
 	// mux = "multiplexer" (a router that matches URL paths to handler functions).
