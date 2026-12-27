@@ -68,6 +68,33 @@ func (s *ApprovalStore) Decide(id, newStatus string) (Recommendation, error) {
 	return Recommendation{}, ErrNotFound
 }
 
+// HasLogID reports whether a recommendation for logID already exists.
+func (s *ApprovalStore) HasLogID(logID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, item := range s.items {
+		if item.LogID == logID {
+			return true
+		}
+	}
+	return false
+}
+
+// AddIfNew appends rec only if no existing recommendation shares its LogID.
+func (s *ApprovalStore) AddIfNew(rec Recommendation) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, item := range s.items {
+		if item.LogID == rec.LogID {
+			return false
+		}
+	}
+	s.items = append(s.items, rec)
+	return true
+}
+
 // SetExecutionResult records the dry-run or live execution outcome.
 func (s *ApprovalStore) SetExecutionResult(id, result string) {
 	s.mu.Lock()

@@ -301,3 +301,76 @@
 - Authentication/authorization (Google SSO/OIDC + RBAC) and CSRF protection.
 - Periodic background polling loop for EFK logs (currently fetched once on startup).
 - End-to-end `docker build` verification and live GKE/EFK integration test.
+
+---
+
+# Background EFK Polling Loop & Graceful Shutdown
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/` | Go: `1.27.5 linux/amd64`*
+
+## 1. What Was Implemented
+1. **Background Log Poller (`poller.go`):** `Poller` struct with `PollOnce()` and `Run(ctx)` that periodically fetches logs, skips already-seen `LogID`s, analyzes new entries with `LLMClient`, validates commands through `ValidateCommand`, and appends them to `ApprovalStore`.
+2. **Thread-Safe Deduplication (`approvals.go`):** Added `HasLogID(logID)` and `AddIfNew(rec)` protected by `sync.Mutex`.
+3. **Startup Integration & Signal Handling (`main.go`):**
+   - Reads `POLL_INTERVAL` env var (default `30s`, parsed via `time.ParseDuration`).
+   - Runs `poller.PollOnce()` once on startup so the UI starts populated (non-fatal if Elasticsearch is temporarily unreachable).
+   - Launches `go poller.Run(ctx)` tied to `signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)`.
+4. **Unit Tests (`poller_test.go`):** Verifies deduplication across repeated polls and auto-rejection of unsafe LLM commands.
+
+## 2. Why We Need It
+- Previously, logs were fetched **only once at startup**. A real SRE agent must continuously watch EFK for new errors.
+- Deduplication prevents the same error log from spamming duplicate approval cards or wasting LLM API calls.
+- Graceful shutdown via `SIGTERM` lets Kubernetes stop the pod cleanly without abruptly killing work in progress.
+
+## 3. Files Created or Modified
+| File | Status | Purpose |
+| :--- | :--- | :--- |
+| `poller.go` | Created | `Poller`, `PollOnce()`, and `Run(ctx)` background loop. |
+| `poller_test.go` | Created | Stub `LogReader`/`LLMClient` tests for deduplication & guardrail enforcement. |
+| `approvals.go` | Modified | Added `HasLogID` and `AddIfNew` mutex-protected methods. |
+| `main.go` | Modified | Added `POLL_INTERVAL`, initial poll, `signal.NotifyContext`, and `go poller.Run(ctx)`. |
+| `sre-agent` | Rebuilt | Compiled Linux amd64 binary (14 MB; ignored by Git). |
+
+## 4. Exact Code Summary / Key Changes
+- **`poller.go`:** `PollOnce()` skips entries where `p.Store.HasLogID(entry.ID)` is true, runs `p.LLM.AnalyzeLog(entry)`, rejects commands failing `ValidateCommand`, and calls `p.Store.AddIfNew(rec)`. `Run(ctx)` loops with `time.NewTicker(interval)` and `select` on `<-ctx.Done()` / `<-ticker.C`.
+- **`approvals.go`:** `HasLogID` and `AddIfNew` lock `s.mu` and prevent duplicate `LogID` entries in `s.items`.
+- **`main.go`:** Parses `POLL_INTERVAL` (defaults to `30s`), runs initial `poller.PollOnce()`, creates `ctx, stop := signal.NotifyContext(...)`, starts `go poller.Run(ctx)`.
+
+## 5. How the New Code Works
+1. On startup, `main()` runs `poller.PollOnce()` synchronously.
+2. Then it spawns a background **goroutine** (`go poller.Run(ctx)`) while the main goroutine runs `http.ListenAndServe`.
+3. Every `POLL_INTERVAL`, `ticker.C` fires, calling `PollOnce()`. Only brand-new `LogID`s hit the LLM and enter the queue.
+4. When `SIGINT` or `SIGTERM` arrives, `ctx.Done()` closes and `Run(ctx)` logs `"poller stopped"` and exits cleanly.
+
+## 6. How It Connects to Existing Components
+- `Poller` reuses `LogReader` (`logs.go` / `es_reader.go`), `LLMClient` (`llm.go` / `llm_http.go`), `ValidateCommand` (`guardrails.go`), and `ApprovalStore` (`approvals.go`).
+- `main.go` orchestrates the HTTP server and background poller side by side.
+
+## 7. New Go Concepts Introduced
+- **Goroutines (`go poller.Run(ctx)`):** Lightweight concurrent background execution managed by the Go runtime.
+- **Timers & channels (`time.NewTicker`, `<-ticker.C`, `select`):** Idiomatic periodic background loops in Go.
+- **OS signal cancellation (`signal.NotifyContext`, `os.Interrupt`, `syscall.SIGTERM`):** Clean shutdown for containers/Kubernetes pods.
+- **Test doubles / stubs (`stubLogReader`, `stubUnsafeLLM`):** Testing business logic in isolation using Go interfaces.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Static analysis | `go vet ./...` | **Pass** (0 issues). |
+| Unit tests | `go test -v ./...` | **Pass (8/8)** including `TestPoller_DeduplicatesAndBlocksUnsafeCommands` (`0.013s`). |
+| Build | `go build -buildvcs=false -o sre-agent .` | **Pass** (`14M` binary). |
+
+**Not tested:** Live background polling against a real Elasticsearch cluster or `SIGTERM` shutdown inside a Kubernetes pod.
+
+## 9. Security Considerations
+- **LLM cost/DoS protection:** `HasLogID` prevents repeated polling from calling the paid cloud LLM API twice for the same log ID.
+- **Guardrails enforced on every poll:** Commands returned by `LLMClient` during background polling are immediately checked by `ValidateCommand` and auto-rejected if unsafe.
+- **Remaining gaps:** No authentication/authorization, CSRF protection, PostgreSQL persistence, or Kubernetes RBAC manifests yet.
+
+## 10. What Remains Unimplemented (Planned Only)
+- GKE deployment manifests (`Deployment`, `Service`, `ServiceAccount` + least-privilege RBAC, `NetworkPolicy`, probes).
+- PostgreSQL persistence store (with PgBouncer + daily partitioning).
+- Authentication/authorization (OIDC + RBAC) and CSRF protection.
+- `http.Server.Shutdown(ctx)` for draining active HTTP requests on `SIGTERM`.
+- End-to-end `docker build` verification and live GKE/EFK integration test.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 )
 
 // homeTemplate uses html/template so Go automatically escapes user/log text
@@ -100,11 +104,32 @@ func main() {
 
 	executor := NewExecutorFromEnv(os.Getenv("EXECUTE_MODE"))
 
-	logs, err := reader.FetchRecentErrors()
-	if err != nil {
-		log.Fatalf("failed to load initial logs: %v", err)
+	// Run initial poll synchronously so the UI starts populated.
+	pollInterval := 30 * time.Second
+	if raw := os.Getenv("POLL_INTERVAL"); raw != "" {
+		if parsed, parseErr := time.ParseDuration(raw); parseErr == nil && parsed > 0 {
+			pollInterval = parsed
+		} else {
+			log.Printf("invalid POLL_INTERVAL %q; using default %s", raw, pollInterval)
+		}
 	}
-	store := NewApprovalStore(buildRecommendations(logs, llm))
+
+	store := NewApprovalStore(nil)
+	poller := &Poller{
+		Reader:   reader,
+		LLM:      llm,
+		Store:    store,
+		Interval: pollInterval,
+	}
+	if added, err := poller.PollOnce(); err != nil {
+		log.Printf("initial poll error: %v", err)
+	} else {
+		log.Printf("initial poll added %d recommendation(s)", added)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go poller.Run(ctx)
 
 	// mux = "multiplexer" (a router that matches URL paths to handler functions).
 	mux := http.NewServeMux()
