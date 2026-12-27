@@ -149,7 +149,10 @@ func main() {
 	ownerMention := os.Getenv("JIRA_OWNER_SLACK_MENTION")
 	ghWebhookSecret := os.Getenv("GITHUB_WEBHOOK_SECRET")
 
-	executor := NewExecutorFromEnv(os.Getenv("EXECUTE_MODE"))
+	executor, err := NewExecutorFromEnv(os.Getenv("EXECUTE_MODE"))
+	if err != nil {
+		log.Fatalf("executor init error: %v", err)
+	}
 	agentMode := NewModeController(os.Getenv("AGENT_MODE"))
 
 	// Run initial poll synchronously so the UI starts populated.

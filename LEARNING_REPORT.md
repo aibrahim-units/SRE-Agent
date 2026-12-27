@@ -1044,3 +1044,80 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 - Mapping GitHub usernames (`actor`) to Slack user IDs (`<@U...>`) for direct DM/mentions.
 - Wiring real EFK/LLM/Jira/Slack/GitHub credentials via GCP Secret Manager or External Secrets Operator.
 - Replacing interim Basic Auth with Google SSO / OIDC + RBAC and enabling `Secure: true` on the `sre_csrf` cookie behind TLS.
+
+
+---
+
+# Report: Replacing `LiveKubectlExecutor` with `client-go`
+
+## 1. What Was Implemented
+- Replaced `LiveKubectlExecutor` (`os/exec` shell-out to `kubectl`) with `ClientGoExecutor` using official Kubernetes **`client-go` (`v0.35.0`)** in [executor.go](executor.go).
+- Updated `NewExecutorFromEnv` to return `(Executor, error)` so `EXECUTE_MODE=live` fails fast when no valid in-cluster config or `KUBECONFIG` is available (no silent fallback to dry-run).
+- Updated [main.go](main.go) to check the error returned by `NewExecutorFromEnv`.
+- Added [executor_test.go](executor_test.go) using `k8s.io/client-go/kubernetes/fake` to test all supported live actions, guardrail blocking, and rejection of unsupported actions.
+- Rebuilt `sre-agent:local` (distroless, no `kubectl` binary), imported into `axon-cluster`, and restarted `deploy/sre-agent`.
+
+## 2. Why We Need It
+- The distroless runtime image (`gcr.io/distroless/static-debian12:nonroot`) contains no shell and no `kubectl` binary, so shelling out would fail in `EXECUTE_MODE=live`.
+- `client-go` calls the Kubernetes API server directly over HTTPS using typed structs, removing the need for an external binary and shrinking the attack surface.
+
+## 3. Files Created or Modified
+- **Modified:** `go.mod`, `go.sum` (added `k8s.io/api`, `k8s.io/apimachinery`, `k8s.io/client-go` `v0.35.0`).
+- **Modified:** `executor.go` (replaced `LiveKubectlExecutor` with `ClientGoExecutor`).
+- **Modified:** `main.go` (handled error from `NewExecutorFromEnv`).
+- **Created:** `executor_test.go` (`TestClientGoExecutor` using `kubernetes/fake`).
+- **Updated:** `LEARNING_REPORT.md` (this report).
+
+## 4. Exact Code Changes
+- `executor.go`:
+  - `NewClientGoExecutorFromEnv()` tries `rest.InClusterConfig()`, falling back to `KUBECONFIG` via `clientcmd.BuildConfigFromFlags`.
+  - `Execute(ctx, cmd)` runs `ValidateCommand(cmd)` **first**, extracts `(namespace, restArgs)`, and dispatches only explicit typed API calls:
+    - `rollout restart deploy/<name>` (strategic merge patch setting `kubectl.kubernetes.io/restartedAt`)
+    - `rollout status deploy/<name>` (reads replica counts)
+    - `scale deploy/<name> --replicas=<N>` (bounded `0..50`)
+    - `set resources deploy/<name> --limits=memory=<M>[,cpu=<C>]` (parses via `resource.ParseQuantity`)
+    - `get pods|deployments|services` (read-only listing)
+  - Unsupported verbs return an explicit error without ever shelling out.
+- `main.go`: fails fast with `log.Fatalf("executor init error: %v", err)` if `NewExecutorFromEnv` errors.
+
+## 5. How the New Code Works
+1. Human approves a recommendation in `sre` mode.
+2. `DryRunExecutor` (default) validates guardrails and returns `[DRY-RUN] ...`.
+3. `ClientGoExecutor` (`EXECUTE_MODE=live`) validates guardrails, parses namespace + target, and executes the typed Kubernetes API request over HTTPS using the pod's `ServiceAccount` token (or `KUBECONFIG` locally).
+
+## 6. How It Connects to Existing Components
+- Preserves the `Executor` interface and `ValidateCommand` guardrails (`guardrails.go`).
+- Reuses the existing RBAC rules in `k8s/rbac.yaml` (read-only `ClusterRole` + namespace-scoped `Role` on `payments`).
+- Compatible with the minimal distroless `Dockerfile` with zero extra binaries.
+
+## 7. New Go Concepts Introduced
+- **`kubernetes.Interface` & `fake.NewSimpleClientset`:** depending on an interface lets unit tests swap in an in-memory fake Kubernetes API server without a real cluster.
+- **Strategic Merge Patch (`types.StrategicMergePatchType`):** updates only the `kubectl.kubernetes.io/restartedAt` annotation without overwriting the entire `Deployment` spec.
+- **`resource.ParseQuantity`:** safely parses Kubernetes memory/CPU strings like `1Gi` or `500m`.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Static analysis | `go vet ./...` | **Pass** (0 issues). |
+| Unit tests | `go test -v ./...` | **Pass (19/19, `0.097s`)**, including `TestClientGoExecutor` (`rollout restart`, `rollout status`, `set resources`, `scale`, `get pods`, blocked command, unsupported action). |
+| Docker rebuild & k3d import | `docker build -t sre-agent:local` + `k3d image import sre-agent:local -c axon-cluster` | **Pass** (`66.4s` distroless build). |
+| Live k3d rollout | `kubectl -n sre-agent rollout restart deploy/sre-agent` + `rollout status` | **Pass** (new pod rolled out; graceful shutdown logged on old pod). |
+| In-cluster HTTP check | `wget` `/healthz` and `/api/mode` from `sre-agent` namespace | **Pass:** `ok`, `{"executor":"dry-run","mode":"ticket"}`. |
+
+**Not tested:**
+- Running `ClientGoExecutor` live with `EXECUTE_MODE=live` against a real cluster deployment (verified with `kubernetes/fake`; cluster intentionally remains in `EXECUTE_MODE=dry-run` and `AGENT_MODE=ticket`).
+
+## 9. Security Considerations
+- Eliminates `os/exec` entirely from `executor.go` — zero risk of spawning a subprocess or shell.
+- `ValidateCommand(cmd)` remains mandatory before every API call.
+- `scale` caps replicas to `0..50` to prevent accidental runaway scaling.
+- `EXECUTE_MODE` defaults to `dry-run`; `live` fails fast if Kubernetes config is missing.
+- No secrets or credentials were added to the repository.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Testing `EXECUTE_MODE=live` against a dedicated sandbox deployment inside k3d/GKE.
+- Mapping GitHub usernames (`actor`) to Slack user IDs (`<@U...>`) for direct DM/mentions.
+- Wiring real EFK/LLM/Jira/Slack/GitHub credentials via GCP Secret Manager or External Secrets Operator.
+- Replacing interim Basic Auth with Google SSO / OIDC + RBAC and enabling `Secure: true` on the `sre_csrf` cookie behind TLS.
