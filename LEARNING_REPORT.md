@@ -449,3 +449,76 @@ Applying `k8s/` (after updating the image path and creating real secrets via Sec
 - External Secrets Operator / GCP Secret Manager manifest.
 - Optional GKE Sandbox (`runtimeClassName: gvisor`) and L7 egress proxy.
 - `http.Server.Shutdown(ctx)` graceful HTTP request draining.
+
+---
+
+# PostgreSQL Schema & `RecommendationStore` Interface
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/` | Go: `1.27.5 linux/amd64`*
+
+## 1. What Was Implemented
+1. **PostgreSQL Migration Schema (`migrations/001_init.sql`):**
+   - `recommendations` table with `UNIQUE (log_id)` deduplication, `CHECK` constraints on `risk`/`status`, `fillfactor = 85` for HOT updates, and targeted index `(status, updated_at DESC)`.
+   - `audit_events` table with **daily declarative partitioning** (`PARTITION BY RANGE (created_at)`) and an initial sample daily partition.
+   - Documented production tuning notes (PgBouncer transaction pooling, `checkpoint_completion_target = 0.9`, `max_wal_size`, keeping `synchronous_commit = on` for approvals).
+2. **`RecommendationStore` Interface (`store.go`):** Abstracts `List`, `HasLogID`, `AddIfNew`, `Decide`, and `SetExecutionResult`.
+3. **Fail-Fast Store Factory (`NewStoreFromEnv`):** Returns the in-memory `ApprovalStore` when `DATABASE_URL` is empty; returns `ErrPostgresDriverMissing` explicitly if `DATABASE_URL` is set before adding a real `pgx/v5` driver.
+4. **Decoupled Poller & Main (`poller.go`, `main.go`):** Switched `Poller.Store` from concrete `*ApprovalStore` to `RecommendationStore` and wired `NewStoreFromEnv(os.Getenv("DATABASE_URL"))`.
+5. **Unit Test (`store_test.go`):** Verifies interface satisfaction, deduplication through the interface, and fail-fast behavior when `DATABASE_URL` is set.
+
+## 2. Why We Need It
+- **Real production schema** ready for Cloud SQL / PostgreSQL with instant partition retention (`DROP TABLE` instead of heavy `DELETE`s).
+- **Zero-risk interface swap:** When `pgx/v5` is added next, `poller.go` and `main.go` handlers do not need to change.
+- **No silent data loss:** Returning `ErrPostgresDriverMissing` guarantees the server never pretends to persist to PostgreSQL while silently keeping data in RAM.
+
+## 3. Files Created or Modified
+| File | Status | Purpose |
+| :--- | :--- | :--- |
+| `migrations/001_init.sql` | Created | PostgreSQL schema (`recommendations`, partitioned `audit_events`, tuning notes). |
+| `store.go` | Created | `RecommendationStore` interface, `ErrPostgresDriverMissing`, `NewStoreFromEnv`. |
+| `store_test.go` | Created | Unit tests for `NewStoreFromEnv` and interface deduplication. |
+| `poller.go` | Modified | `Poller.Store` typed as `RecommendationStore` interface. |
+| `main.go` | Modified | Calls `NewStoreFromEnv(os.Getenv("DATABASE_URL"))` and logs active backend. |
+| `sre-agent` | Rebuilt | Compiled Linux amd64 binary (14 MB; ignored by Git). |
+
+## 4. Exact Code Summary / Key Changes
+- **`migrations/001_init.sql`:** `recommendations` (`PRIMARY KEY (id)`, `UNIQUE (log_id)`, `CHECK` constraints, `fillfactor = 85`); `audit_events` (`PARTITION BY RANGE (created_at)`, composite `PRIMARY KEY (id, created_at)`).
+- **`store.go`:** Defines `RecommendationStore` (5 methods) and `NewStoreFromEnv(databaseURL string) (RecommendationStore, string, error)`.
+- **`poller.go` & `main.go`:** Now depend on `RecommendationStore` rather than concrete `*ApprovalStore`.
+
+## 5. How the New Code Works
+- With `DATABASE_URL` empty (local dev): logs `"using memory store"` and runs `ApprovalStore` in memory.
+- With `DATABASE_URL` set: fails fast on startup with `ErrPostgresDriverMissing` until a `pgx/v5`-backed `PostgresStore` is added.
+
+## 6. How It Connects to Existing Components
+- `ApprovalStore` (`approvals.go`) implicitly satisfies `RecommendationStore` (`store.go`).
+- `Poller` (`poller.go`) and HTTP handlers (`main.go`) talk only to the interface.
+- `migrations/001_init.sql` mirrors the exact fields of `Recommendation` (`approvals.go`).
+
+## 7. New Concepts Introduced
+- **Declarative partitioning (`PARTITION BY RANGE`):** Splitting large append-only audit tables by day for fast queries and instant retention drops.
+- **`fillfactor = 85` (HOT updates):** Leaves free page space so status transitions (`pending` → `approved`) avoid expensive index rewrites.
+- **Fail-fast configuration:** Explicitly refusing to start when a required backend driver is missing instead of silently falling back to memory.
+- **Repository / Store interface pattern:** Decoupling business logic from storage implementation.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Static analysis | `go vet ./...` | **Pass** (0 issues). |
+| Unit tests | `go test -v ./...` | **Pass (9/9)** including `TestNewStoreFromEnv` (`0.023s`). |
+| Build | `go build -buildvcs=false -o sre-agent .` | **Pass** (`14M` binary). |
+
+**Not tested:** Executing `migrations/001_init.sql` against a live PostgreSQL instance (no `psql`/Postgres server connected in this session).
+
+## 9. Security Considerations
+- **No silent downgrade:** If someone configures `DATABASE_URL` in production expecting durable audit logs, startup fails loudly rather than silently using volatile memory.
+- **Schema constraints:** `CHECK` constraints enforce valid `risk` and `status` values at the database layer.
+- **No secrets committed:** Test uses a dummy localhost URL string only.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Actual `pgx/v5`-backed `PostgresStore` implementation (requires fetching `github.com/jackc/pgx/v5` and running against PostgreSQL).
+- Automated daily partition creation (`pg_partman` or cron Job).
+- Authentication/authorization (OIDC + RBAC) and CSRF protection.
+- `http.Server.Shutdown(ctx)` graceful HTTP request draining.

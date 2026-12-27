@@ -114,7 +114,12 @@ func main() {
 		}
 	}
 
-	store := NewApprovalStore(nil)
+	store, backend, err := NewStoreFromEnv(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		log.Fatalf("store init error: %v", err)
+	}
+	log.Printf("using %s store", backend)
+
 	poller := &Poller{
 		Reader:   reader,
 		LLM:      llm,

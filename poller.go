@@ -11,7 +11,7 @@ import (
 type Poller struct {
 	Reader   LogReader
 	LLM      LLMClient
-	Store    *ApprovalStore
+	Store    RecommendationStore
 	Interval time.Duration
 }
 
