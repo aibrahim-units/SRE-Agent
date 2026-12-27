@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS audit_events_2026_12_27
     PARTITION OF audit_events
     FOR VALUES FROM ('2026-12-27 00:00:00+00') TO ('2026-12-28 00:00:00+00');
 
+-- Safety net partition so writes never fail if a daily partition isn't pre-created yet.
+CREATE TABLE IF NOT EXISTS audit_events_default
+    PARTITION OF audit_events DEFAULT;
+
 -- Production PostgreSQL tuning notes (apply in postgresql.conf / Cloud SQL flags):
 --   * Put PgBouncer (transaction pooling, 50-100 server conns) in front of PostgreSQL.
 --   * Keep checkpoint_completion_target = 0.9 and size max_wal_size generously.

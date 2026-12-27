@@ -903,3 +903,73 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 - Mapping GitHub usernames (`actor`) to Slack user IDs (`<@U...>`) for direct DM/mentions.
 - Persisting `agentMode` in PostgreSQL across pod restarts.
 - Google SSO / OIDC + RBAC replacing interim Basic Auth in production GKE.
+
+
+---
+
+# Report: Live k3d Deployment & PostgreSQL 16 Verification
+
+## 1. What Was Implemented
+- Built the `sre-agent:local` container image using the multi-stage [Dockerfile](Dockerfile) (`golang:1.27-alpine` → `gcr.io/distroless/static-debian12:nonroot`).
+- Imported `sre-agent:local` into the existing local k3d cluster `axon-cluster` (`v1.35.5+k3s1`).
+- Updated [k8s/networkpolicy.yaml](k8s/networkpolicy.yaml) to permit TCP port `5432` egress for PostgreSQL.
+- Added a `DEFAULT` partition (`audit_events_default`) to [migrations/001_init.sql](migrations/001_init.sql) as a safety net so audit inserts never fail if a future daily partition has not yet been pre-created.
+- Added [k8s/k3d/postgres.yaml](k8s/k3d/postgres.yaml) to deploy a local `postgres:16-alpine` instance, Service, and dev-only `Secret` inside the `sre-agent` namespace (leaving the GKE base manifests unchanged).
+- Deployed and verified `postgres` and `sre-agent` running live inside `axon-cluster`.
+
+## 2. Why We Need It
+- Earlier sessions could not run `docker build` or verify live `PostgresStore` queries because Docker wasn't reachable.
+- Deploying onto the existing local k3d cluster validates the real distroless image, `NetworkPolicy` egress/ingress rules, fail-fast `DATABASE_URL` startup, partitioned PostgreSQL schema, and HTTP API responses end to end.
+
+## 3. Files Created or Modified
+- **Modified:** `k8s/networkpolicy.yaml` (+4 lines: TCP `5432` egress).
+- **Modified:** `migrations/001_init.sql` (+4 lines: `audit_events_default` partition).
+- **Created:** `k8s/k3d/postgres.yaml` (dev-only `Secret`, `Service`, and `Deployment` for `postgres:16-alpine`).
+- **Updated:** `LEARNING_REPORT.md` (this report).
+
+## 4. Exact Code Changes
+- `k8s/networkpolicy.yaml`: added egress rule for `protocol: TCP`, `port: 5432`.
+- `migrations/001_init.sql`: added `CREATE TABLE IF NOT EXISTS audit_events_default PARTITION OF audit_events DEFAULT;`.
+- `k8s/k3d/postgres.yaml`: defines `postgres` Service (`5432/TCP`), `postgres:16-alpine` Deployment mounting ConfigMap `postgres-init` at `/docker-entrypoint-initdb.d`, `pg_isready` readiness probe, and dev-only `sre-agent-secrets` pointing `DATABASE_URL` at `postgres:5432/sre_agent`.
+
+## 5. How the New Code Works
+- `postgres-init` ConfigMap (created from `migrations/001_init.sql`) initializes `recommendations`, partitioned `audit_events`, `audit_events_2026_12_27`, and `audit_events_default` on container start.
+- `sre-agent` connects via `DATABASE_URL` (`pgxpool`, `QueryExecModeSimpleProtocol`), fails fast and restarts cleanly if PostgreSQL is still initializing (3 restarts observed before PostgreSQL became ready), then executes the initial poll and inserts 3 recommendations + 3 `created_pending` audit events inside PostgreSQL transactions.
+
+## 6. How It Connects to Existing Components
+- Reuses `k8s/namespace.yaml`, `k8s/rbac.yaml`, `k8s/configmap.yaml`, `k8s/deployment.yaml`, `k8s/service.yaml`, and `k8s/networkpolicy.yaml` without altering GKE image placeholders.
+- `sre-agent` runs with `AGENT_MODE=ticket`, `EXECUTE_MODE=dry-run`, non-root UID `65532`, `readOnlyRootFilesystem: true`, and dropped Linux capabilities.
+
+## 7. New Concepts Introduced
+- **`k3d image import`:** loading locally built Docker images directly into k3d's containerd runtime (`imagePullPolicy: Never`) without a remote registry.
+- **PostgreSQL `DEFAULT` partition:** catches rows whose partition key doesn't match an explicit range partition, preventing hard insert failures.
+- **Fail-fast Kubernetes probes/restarts:** `sre-agent` exits when `DATABASE_URL` isn't reachable yet instead of silently downgrading to in-memory storage; Kubernetes automatically retries until Postgres is ready.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Docker image build | `docker build -t sre-agent:local /home/kali/sre-agent` | **Pass** (multi-stage distroless build succeeded). |
+| Import into k3d | `k3d image import sre-agent:local -c axon-cluster` | **Pass** (1 image imported into `axon-cluster`). |
+| Rollout in k3d | `kubectl -n sre-agent rollout status deploy/postgres` & `deploy/sre-agent` | **Pass** (`postgres` 1/1 Running; `sre-agent` 1/1 Running after 3 restarts while waiting for Postgres). |
+| `rbac.yaml` in k3d | `kubectl apply -f rbac.yaml` | **Partial (expected):** `ServiceAccount`, `ClusterRole`, `ClusterRoleBinding` created; `Role`/`RoleBinding` in `payments` skipped (`namespaces "payments" not found`). |
+| Agent logs | `kubectl -n sre-agent logs deploy/sre-agent --tail=30` | **Pass:** `using postgres store`, `initial poll added 3 recommendation(s)`, `listening on http://localhost:8090`. |
+| PostgreSQL schema & rows | `psql` `\dt` + `SELECT` on `recommendations` & `audit_events` | **Pass:** 4 relations present; 3 `pending` recommendations and 3 `created_pending` audit events inserted. |
+| In-cluster HTTP smoke tests | `wget` from `sre-agent` namespace to `http://sre-agent:8090` | **Pass:** `/healthz` → `ok`; `/api/mode` → `{"executor":"dry-run","mode":"ticket"}`; `/api/recommendations` → 3 persisted JSON rows. |
+
+**Not tested:**
+- Live external integrations (Elasticsearch, Cloud LLM API, Jira Cloud, Slack webhook, GitHub Actions webhook) — running in mock/log mode.
+- Host `kubectl` binary (`/home/kali/.local/bin/kubectl` is truncated at 26.4 MB vs 60.8 MB expected and segfaults); cluster commands used `docker exec k3d-axon-cluster-server-0 kubectl`.
+
+## 9. Security Considerations
+- `k8s/k3d/postgres.yaml` is strictly for **local k3d development** — never use its placeholder secret or `sslmode=disable` in staging/production.
+- `NetworkPolicy` allows TCP `5432` egress; in production GKE, restrict this with a `podSelector`/`namespaceSelector` or Cloud SQL CIDR.
+- Real API keys, webhook secrets, and tokens remain absent from the repo.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Replacing `LiveKubectlExecutor` shell-out with Kubernetes `client-go` so the distroless image can perform live remediations without a `kubectl` binary.
+- Persisting `agentMode` (`ticket` vs `sre`) in PostgreSQL across pod restarts.
+- Mapping GitHub usernames (`actor`) to Slack user IDs (`<@U...>`) for direct DM/mentions.
+- Wiring real EFK/LLM/Jira/Slack/GitHub credentials via GCP Secret Manager or External Secrets Operator.
+- Replacing interim Basic Auth with Google SSO / OIDC + RBAC and enabling `Secure: true` on the `sre_csrf` cookie behind TLS.
