@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS audit_events_2026_12_27
 CREATE TABLE IF NOT EXISTS audit_events_default
     PARTITION OF audit_events DEFAULT;
 
+-- Runtime key-value settings (persists active agent_mode across pod restarts).
+CREATE TABLE IF NOT EXISTS agent_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Production PostgreSQL tuning notes (apply in postgresql.conf / Cloud SQL flags):
 --   * Put PgBouncer (transaction pooling, 50-100 server conns) in front of PostgreSQL.
 --   * Keep checkpoint_completion_target = 0.9 and size max_wal_size generously.

@@ -202,3 +202,52 @@ func (p *PostgresStore) SetExecutionResult(id, result string) {
 		log.Printf("postgres SetExecutionResult commit error: %v", err)
 	}
 }
+
+const agentModeSettingKey = "agent_mode"
+
+// GetMode returns the persisted operating mode from agent_settings, or "" if unset.
+func (p *PostgresStore) GetMode(ctx context.Context) (string, error) {
+	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	var value string
+	err := p.pool.QueryRow(queryCtx, `
+		SELECT value FROM agent_settings WHERE key = $1
+	`, agentModeSettingKey).Scan(&value)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+// SetMode persists the operating mode and records an audit event transactionally.
+func (p *PostgresStore) SetMode(ctx context.Context, mode string) error {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin set mode tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO agent_settings (key, value, updated_at)
+		VALUES ($1, $2, NOW())
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+	`, agentModeSettingKey, mode); err != nil {
+		return fmt.Errorf("upsert agent_settings: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_events (recommendation_id, event_type, actor, detail)
+		VALUES ('system', 'mode_switched', 'human', $1)
+	`, mode); err != nil {
+		return fmt.Errorf("insert mode audit event: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit set mode tx: %w", err)
+	}
+	return nil
+}

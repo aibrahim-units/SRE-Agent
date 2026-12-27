@@ -151,7 +151,6 @@ func main() {
 
 	executor := NewExecutorFromEnv(os.Getenv("EXECUTE_MODE"))
 	agentMode := NewModeController(os.Getenv("AGENT_MODE"))
-	log.Printf("agent operating mode: %s (executor=%s)", agentMode.Get(), executor.Mode())
 
 	// Run initial poll synchronously so the UI starts populated.
 	pollInterval := 30 * time.Second
@@ -172,6 +171,17 @@ func main() {
 	}
 	defer closeStore()
 	log.Printf("using %s store", backend)
+
+	if ms, ok := store.(ModeStore); ok {
+		loaded, restored, attachErr := agentMode.AttachStore(ctx, ms)
+		if attachErr != nil {
+			log.Fatalf("mode init error: %v", attachErr)
+		}
+		if restored {
+			log.Printf("restored agent operating mode from %s: %s", backend, loaded)
+		}
+	}
+	log.Printf("agent operating mode: %s (executor=%s)", agentMode.Get(), executor.Mode())
 
 	poller := &Poller{
 		Reader:   reader,
@@ -229,7 +239,12 @@ func main() {
 		}
 		target := r.FormValue("mode")
 		if err := agentMode.Set(target); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			if errors.Is(err, ErrInvalidMode) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			} else {
+				log.Printf("mode switch error: %v", err)
+				http.Error(w, "failed to persist agent mode", http.StatusInternalServerError)
+			}
 			return
 		}
 		log.Printf("AGENT MODE SWITCHED -> %s", agentMode.Get())

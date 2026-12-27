@@ -973,3 +973,74 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 - Mapping GitHub usernames (`actor`) to Slack user IDs (`<@U...>`) for direct DM/mentions.
 - Wiring real EFK/LLM/Jira/Slack/GitHub credentials via GCP Secret Manager or External Secrets Operator.
 - Replacing interim Basic Auth with Google SSO / OIDC + RBAC and enabling `Secure: true` on the `sre_csrf` cookie behind TLS.
+
+
+---
+
+# Report: Persisting `agentMode` in PostgreSQL
+
+## 1. What Was Implemented
+- Added the `agent_settings` table to [migrations/001_init.sql](migrations/001_init.sql).
+- Added a `ModeStore` interface and optional persistence hooks (`AttachStore`, write-through `Set`) to [mode.go](mode.go).
+- Implemented `GetMode` and transactional `SetMode` (with `audit_events` logging) on `*PostgresStore` in [postgres_store.go](postgres_store.go).
+- Wired `ModeController` to `PostgresStore` on startup in [main.go](main.go) and differentiated `400 Bad Request` (`ErrInvalidMode`) from `500 Internal Server Error` (database write failure) on `POST /mode`.
+- Added `TestModeController_Persistence` with a fake `ModeStore` in [mode_test.go](mode_test.go).
+- Rebuilt `sre-agent:local`, imported it into `axon-cluster`, applied `agent_settings`, and verified restart persistence live.
+
+## 2. Why We Need It
+- Previously, switching between `ticket` (manual DevOps) and `sre` (vacation/on-call) mode was stored only in RAM, so a pod restart or redeploy silently reset the agent back to `AGENT_MODE`.
+- Persisting it in PostgreSQL ensures the operator's chosen mode survives restarts and creates an audit trail for every switch.
+
+## 3. Files Created or Modified
+- **Modified:** `migrations/001_init.sql` (added `agent_settings` table).
+- **Modified:** `mode.go` (added `ModeStore`, `AttachStore`, write-through persistence in `Set`).
+- **Modified:** `postgres_store.go` (implemented `GetMode` and transactional `SetMode`).
+- **Modified:** `main.go` (attached `ModeStore` at startup, logged restored mode, `500` on persistence errors in `POST /mode`).
+- **Modified:** `mode_test.go` (added `fakeModeStore` and `TestModeController_Persistence`).
+- **Updated:** `LEARNING_REPORT.md` (this report).
+
+## 4. Exact Code Changes
+- `migrations/001_init.sql`: added `agent_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`.
+- `mode.go`: `AttachStore(ctx, store)` loads saved mode from storage (falling back to `AGENT_MODE` if unset); `Set(mode)` persists to `store` **before** updating in-memory state so memory never lies if the DB write fails.
+- `postgres_store.go`: `GetMode` queries `agent_settings` where `key = 'agent_mode'` (returning `""` on `pgx.ErrNoRows`); `SetMode` upserts `agent_settings` and inserts `('system', 'mode_switched', 'human', mode)` into `audit_events` inside one transaction.
+- `main.go`: initializes `store` before logging final operating mode; if `store` implements `ModeStore`, calls `agentMode.AttachStore(ctx, ms)`.
+
+## 5. How the New Code Works
+1. On startup, `NewModeController(os.Getenv("AGENT_MODE"))` sets the initial fallback mode.
+2. When `DATABASE_URL` is configured, `AttachStore` queries `agent_settings` for `'agent_mode'`.
+3. If a valid saved mode (`ticket` or `sre`) exists, it overrides the env default and logs `restored agent operating mode from postgres: <mode>`.
+4. On `POST /mode`, `Set` writes to PostgreSQL first (plus an `audit_events` row). If the write fails, it returns an error (`HTTP 500`) and leaves in-memory state unchanged.
+
+## 6. How It Connects to Existing Components
+- Uses the same `pgxpool` connection pool and `QueryExecModeSimpleProtocol` mode in `postgres_store.go`.
+- Writes mode changes to the existing partitioned `audit_events` table.
+- Keeps the in-memory `ApprovalStore` path unchanged when `DATABASE_URL` is empty.
+
+## 7. New Go Concepts Introduced
+- **Optional interface type assertion (`if ms, ok := store.(ModeStore); ok`):** lets `main.go` opt into mode persistence only when the backing store supports it, without forcing every `RecommendationStore` (like in-memory mocks) to implement DB settings methods.
+- **Write-through consistency:** persist to PostgreSQL before mutating in-memory state under lock so failures cannot cause memory/database drift.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Static analysis | `go vet ./...` | **Pass** (0 issues). |
+| Unit tests | `go test -v ./...` | **Pass (18/18, `0.028s`)**, including `TestModeController_Persistence`. |
+| Docker rebuild & k3d import | `docker build -t sre-agent:local` + `k3d image import sre-agent:local -c axon-cluster` | **Pass**. |
+| Live host `kubectl` | `kubectl version --client` / `kubectl get nodes` | **Pass** (`v1.35.5`, `k3d-axon-cluster-server-0` Ready). |
+| Live restart persistence test | Set `agent_mode='sre'` in Postgres, `kubectl rollout restart deploy/sre-agent`, checked logs & `/api/mode` | **Pass:** log showed `restored agent operating mode from postgres: sre` (overriding ConfigMap `AGENT_MODE=ticket`); `/api/mode` returned `{"executor":"dry-run","mode":"sre"}`; `initial poll added 0 recommendation(s)` confirmed dedup across restart. |
+
+**Not tested:**
+- Full `POST /mode` HTTP round-trip with CSRF cookie against the live k3d pod (persistence write path was exercised by `TestModeController_Persistence` with fake store; read-on-restart path was exercised against live PostgreSQL 16).
+
+## 9. Security Considerations
+- Mode switches are recorded in the append-only `audit_events` table with `event_type = 'mode_switched'` and `actor = 'human'`.
+- Cluster was returned to safe default `ticket` mode after verification.
+- No secrets or credentials were added to the repository.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Replacing `LiveKubectlExecutor` shell-out with Kubernetes `client-go` so the distroless image can perform live remediations without a `kubectl` binary.
+- Mapping GitHub usernames (`actor`) to Slack user IDs (`<@U...>`) for direct DM/mentions.
+- Wiring real EFK/LLM/Jira/Slack/GitHub credentials via GCP Secret Manager or External Secrets Operator.
+- Replacing interim Basic Auth with Google SSO / OIDC + RBAC and enabling `Secure: true` on the `sre_csrf` cookie behind TLS.
