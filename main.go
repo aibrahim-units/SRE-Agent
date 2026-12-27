@@ -59,9 +59,11 @@ var homeTemplate = template.Must(template.New("home").Parse(`<!doctype html>
     {{if eq .Status "pending"}}
     <div class="actions">
       <form method="POST" action="/recommendations/{{.ID}}/approve">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
         <button class="btn-approve" type="submit">Approve</button>
       </form>
       <form method="POST" action="/recommendations/{{.ID}}/reject">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
         <button class="btn-reject" type="submit">Reject</button>
       </form>
     </div>
@@ -147,21 +149,33 @@ func main() {
 
 	// Route 2: Home page (Server-Side Rendering with auto-escaped html/template).
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		csrfToken, err := ensureCSRFCookie(w, r)
+		if err != nil {
+			http.Error(w, "failed to initialize session", http.StatusInternalServerError)
+			log.Printf("csrf token error: %v", err)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		view := struct {
-			Mode  string
-			Items []Recommendation
+			Mode      string
+			CSRFToken string
+			Items     []Recommendation
 		}{
-			Mode:  executor.Mode(),
-			Items: store.List(),
+			Mode:      executor.Mode(),
+			CSRFToken: csrfToken,
+			Items:     store.List(),
 		}
 		if err := homeTemplate.Execute(w, view); err != nil {
 			log.Printf("template render error: %v", err)
 		}
 	})
 
-	// Route 3: Approve or Reject a recommendation (Post/Redirect/Get pattern).
+	// Route 3: Approve or Reject a recommendation (CSRF-protected Post/Redirect/Get).
 	mux.HandleFunc("POST /recommendations/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
+		if !verifyCSRFToken(r) {
+			http.Error(w, "invalid or missing CSRF token", http.StatusForbidden)
+			return
+		}
 		id := r.PathValue("id")
 		action := r.PathValue("action")
 
@@ -224,11 +238,36 @@ func main() {
 		}
 	})
 
-	addr := ":" + port
-	log.Printf("sre-agent listening on http://localhost%s", addr)
+	uiUser := os.Getenv("UI_USERNAME")
+	uiPass := os.Getenv("UI_PASSWORD")
+	if uiUser != "" && uiPass != "" {
+		log.Printf("HTTP Basic Auth enabled for Web UI and API (/healthz stays open)")
+	} else {
+		log.Printf("UI_USERNAME/UI_PASSWORD not set; Basic Auth disabled")
+	}
 
-	// Start the HTTP server. If it fails, log the error and exit.
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	handler := withSecurityHeaders(withOptionalBasicAuth(uiUser, uiPass, mux))
+	srv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		log.Printf("shutting down HTTP server gracefully...")
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("http shutdown error: %v", err)
+		}
+	}()
+
+	log.Printf("sre-agent listening on http://localhost%s", srv.Addr)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("server error: %v", err)
 	}
 }

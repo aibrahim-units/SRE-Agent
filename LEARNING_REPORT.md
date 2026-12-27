@@ -522,3 +522,93 @@ Applying `k8s/` (after updating the image path and creating real secrets via Sec
 - Automated daily partition creation (`pg_partman` or cron Job).
 - Authentication/authorization (OIDC + RBAC) and CSRF protection.
 - `http.Server.Shutdown(ctx)` graceful HTTP request draining.
+
+---
+
+# Web UI Security Middleware (CSRF, Basic Auth, Headers) & Graceful HTTP Shutdown
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/` | Go: `1.27.5 linux/amd64`*
+
+## 1. What Was Implemented
+1. **CSRF Protection (`security.go`, `main.go`):**
+   - Double-submit cookie pattern using 32-byte cryptographically random hex token (`crypto/rand`).
+   - Cookie flags: `HttpOnly`, `SameSite=Lax`, `Path=/`.
+   - Hidden `csrf_token` field added to both **Approve** and **Reject** forms; validated with `crypto/subtle.ConstantTimeCompare`.
+2. **Optional HTTP Basic Auth (`security.go`, `main.go`):**
+   - Enabled when both `UI_USERNAME` and `UI_PASSWORD` are set.
+   - Constant-time comparison for username and password.
+   - Keeps `GET /healthz` unauthenticated so Kubernetes liveness/readiness probes continue working.
+3. **Baseline Security Headers (`security.go`):**
+   - Adds `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer` on all responses.
+4. **Hardened `http.Server` & Graceful Shutdown (`main.go`):**
+   - Explicit timeouts (`ReadHeaderTimeout: 5s`, `ReadTimeout: 10s`, `WriteTimeout: 15s`, `IdleTimeout: 60s`).
+   - On `SIGINT`/`SIGTERM`, calls `srv.Shutdown(shutdownCtx)` with a 10-second drain window and stops the background poller cleanly.
+5. **Unit Tests (`security_test.go`):** Covers `withOptionalBasicAuth`, `verifyCSRFToken`, and `withSecurityHeaders`.
+
+## 2. Why We Need It
+- **CSRF protection:** Prevents a malicious website visited by an SRE from silently submitting `POST /approve` using their browser session.
+- **Basic Auth (interim):** Provides immediate access control on internal `port-forward` / staging deployments before OIDC/SSO is added.
+- **Security headers:** Prevents clickjacking (`X-Frame-Options: DENY`), MIME sniffing (`nosniff`), and URL leakage (`no-referrer`).
+- **Timeouts + graceful shutdown:** Mitigates Slowloris attacks and prevents Kubernetes pod terminations from dropping in-flight HTTP requests.
+
+## 3. Files Created or Modified
+| File | Status | Purpose |
+| :--- | :--- | :--- |
+| `security.go` | Created | CSRF helpers, `withSecurityHeaders`, and `withOptionalBasicAuth` middleware. |
+| `security_test.go` | Created | Unit tests for Basic Auth, CSRF verification, and security headers. |
+| `main.go` | Modified | Added hidden CSRF fields in template, enforced CSRF on `POST`, wrapped handler with middleware, replaced `http.ListenAndServe` with `http.Server` + `srv.Shutdown`. |
+| `sre-agent` | Rebuilt | Compiled Linux amd64 binary (14 MB; ignored by Git). |
+
+## 4. Exact Code Summary / Key Changes
+- **`security.go`:**
+  - `generateCSRFToken()` reads 32 random bytes from `crypto/rand` and hex-encodes them.
+  - `ensureCSRFCookie(w, r)` reuses existing `sre_csrf` cookie or sets a new `HttpOnly; SameSite=Lax` cookie.
+  - `verifyCSRFToken(r)` compares cookie value and `r.FormValue("csrf_token")` via `subtle.ConstantTimeCompare`.
+  - `withOptionalBasicAuth` skips `/healthz` and checks `r.BasicAuth()` in constant time.
+- **`main.go`:**
+  - Template forms include `<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">`.
+  - `POST /recommendations/{id}/{action}` returns `403 Forbidden` if `verifyCSRFToken(r)` fails.
+  - Wraps `mux` with `withSecurityHeaders(withOptionalBasicAuth(uiUser, uiPass, mux))`.
+  - Configures `http.Server` timeouts and shuts down cleanly on `<-ctx.Done()`, ignoring expected `http.ErrServerClosed`.
+
+## 5. How the New Code Works
+1. Incoming request passes through `withSecurityHeaders` → `withOptionalBasicAuth` → `mux`.
+2. `GET /` issues/reuses the `sre_csrf` cookie and embeds the token into every Approve/Reject form.
+3. Clicking Approve/Reject sends both cookie and form field; server verifies equality in constant time before calling `store.Decide`.
+4. Sending `SIGTERM` closes `ctx.Done()`, stopping the background poller and draining HTTP requests via `srv.Shutdown`.
+
+## 6. How It Connects to Existing Components
+- Middleware wraps the existing `http.NewServeMux()` without changing `logs.go`, `es_reader.go`, `llm.go`, `llm_http.go`, `guardrails.go`, `executor.go`, `approvals.go`, `poller.go`, or `store.go`.
+- `ctx` from `signal.NotifyContext` now coordinates shutdown for both `Poller.Run(ctx)` and `srv.Shutdown`.
+
+## 7. New Go Concepts Introduced
+- **HTTP middleware pattern:** `func(next http.Handler) http.Handler` composable wrappers.
+- **Cryptographic randomness & constant-time comparison:** `crypto/rand` and `crypto/subtle.ConstantTimeCompare` (prevents timing side-channels).
+- **Double-submit cookie CSRF defense** and `http.Cookie` flags (`HttpOnly`, `SameSite`).
+- **Graceful `http.Server.Shutdown(ctx)`** and `http.ErrServerClosed`.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command / Action | Result |
+| :--- | :--- | :--- |
+| Static analysis | `go vet ./...` | **Pass** (0 issues). |
+| Unit tests | `go test -v ./...` | **Pass (12/12)** including `TestOptionalBasicAuth`, `TestVerifyCSRFToken`, `TestWithSecurityHeaders` (`0.028s`). |
+| Build | `go build -buildvcs=false -o sre-agent .` | **Pass** (`14M` binary). |
+| Live CSRF check | `POST /recommendations/rec-log-001/approve` without token | **Pass:** `HTTP 403`. |
+| Live header + cookie check | `GET /` on `:8090` | **Pass:** `nosniff`, `DENY`, `no-referrer`, `sre_csrf` `HttpOnly; SameSite=Lax`. |
+| Live CSRF approve | `POST` with matching cookie + form token | **Pass:** `HTTP 303`, audit log recorded `[DRY-RUN]`. |
+| Live graceful shutdown | `kill -TERM $PID` | **Pass:** logged `shutting down HTTP server gracefully...` and `poller stopped: context canceled`. |
+
+**Not tested:** `UI_USERNAME`/`UI_PASSWORD` against a live browser (tested via `httptest` unit test), and `Secure` cookie flag (requires HTTPS/TLS termination).
+
+## 9. Security Considerations
+- **Cookie `Secure` flag note:** Not set on `sre_csrf` yet so local `http://localhost:8090` works; enable `Secure: true` when serving behind HTTPS in GKE.
+- **Basic Auth is interim:** Over plain HTTP, Basic Auth is base64-encoded (not encrypted); only use behind TLS or `kubectl port-forward`, and migrate to Google SSO/OIDC for production.
+- **No secrets committed:** Credentials are read solely from `UI_USERNAME` / `UI_PASSWORD` env vars.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Real `pgx/v5` PostgreSQL adapter implementing `RecommendationStore` against `migrations/001_init.sql`.
+- Google SSO / OIDC + RBAC replacing interim Basic Auth.
+- `Secure: true` cookie toggle for HTTPS production deployments.
+- `docker build` verification and live GKE deployment/integration tests.
