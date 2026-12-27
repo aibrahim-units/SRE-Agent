@@ -847,3 +847,59 @@ Applying `k8s/` (after updating the image path and creating real secrets via Sec
 - Mapping GitHub usernames (`actor`) to Slack user IDs (`<@U...>`) for direct DM/mentions.
 - `docker build` verification and `docker-compose.yml` local stack.
 - `README.md` documenting all environment variables and operating modes.
+
+---
+
+# `README.md` Quickstart & Local `docker-compose.yml` Stack
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/`*
+
+## 1. What Was Implemented
+1. **`README.md`:** Complete project overview, ASCII architecture diagram, local mock quickstart, Docker Compose quickstart, full environment-variable reference table, and GKE deployment instructions.
+2. **`docker-compose.yml`:** Local development stack pairing `sre-agent` with `postgres:16-alpine` (auto-mounting `migrations/001_init.sql` into `/docker-entrypoint-initdb.d/`, healthcheck gating app startup).
+
+## 2. Why We Need It
+- Gives any developer or teammate one command (`docker compose up --build`) to run the full app + PostgreSQL schema locally.
+- Documents every env var (`ES_*`, `LLM_*`, `JIRA_*`, `SLACK_*`, `GITHUB_WEBHOOK_SECRET`, `AGENT_MODE`, `EXECUTE_MODE`, `DATABASE_URL`) in one place.
+
+## 3. Files Created or Modified
+| File | Status | Purpose |
+| :--- | :--- | :--- |
+| `README.md` | Created | Architecture diagram, quickstart, env var table, GKE deploy guide. |
+| `docker-compose.yml` | Created | Local `sre-agent` + `postgres:16-alpine` dev stack. |
+
+## 4. Exact Code Summary / Key Changes
+- **`docker-compose.yml`:** Runs `postgres:16-alpine` with `pg_isready` healthcheck and read-only mount of `migrations/001_init.sql`; starts `sre-agent` with `AGENT_MODE=ticket`, `EXECUTE_MODE=dry-run`, and `DATABASE_URL` pointing to `postgres:5432` once DB is healthy.
+- **`README.md`:** Documents local Go run, Docker Compose, all 19 env vars, and `kubectl apply` order for `k8s/`.
+
+## 5. How the New Code Works
+Running `docker compose up --build` initializes PostgreSQL with `migrations/001_init.sql`, waits for `pg_isready` to pass, builds `Dockerfile`, and launches `sre-agent` connected to Postgres on `http://localhost:8090`.
+
+## 6. How It Connects to Existing Components
+- `docker-compose.yml` builds `Dockerfile`, mounts `migrations/001_init.sql`, and connects `PostgresStore` (`postgres_store.go`).
+- `README.md` matches the exact flags, endpoints, and env vars in `main.go` and `k8s/`.
+
+## 7. New Concepts Introduced
+- **Docker Compose health-gated dependencies (`depends_on: condition: service_healthy`).**
+- **PostgreSQL init scripts (`/docker-entrypoint-initdb.d/`).**
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Compose YAML syntax | `python3` `yaml.safe_load` on `docker-compose.yml` | **Pass (`OK docker-compose.yml`).** |
+| Docker daemon check | `docker info` | **Unavailable** (`unix:///var/run/docker.sock: no such file or directory`). |
+
+**Not tested:** `docker build` and `docker compose up --build` (Docker daemon is not running in this environment).
+
+## 9. Security Considerations
+- `docker-compose.yml` clearly marks `localdevpassword` as **local development only** — never reuse it in staging/production.
+- Defaults remain `AGENT_MODE=ticket` and `EXECUTE_MODE=dry-run`.
+- No real secrets, tokens, or API keys exist anywhere in the repo.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Running `docker compose up --build` on a host with Docker running to verify live `PostgresStore` queries.
+- Mapping GitHub usernames (`actor`) to Slack user IDs (`<@U...>`) for direct DM/mentions.
+- Persisting `agentMode` in PostgreSQL across pod restarts.
+- Google SSO / OIDC + RBAC replacing interim Basic Auth in production GKE.

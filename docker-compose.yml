@@ -1,0 +1,35 @@
+# Local development stack ONLY — replace dev credentials before any shared use.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: sre_agent
+      POSTGRES_USER: sre
+      POSTGRES_PASSWORD: localdevpassword
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sre -d sre_agent"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  sre-agent:
+    build: .
+    environment:
+      PORT: "8090"
+      AGENT_MODE: "ticket"
+      EXECUTE_MODE: "dry-run"
+      POLL_INTERVAL: "30s"
+      DATABASE_URL: "postgres://sre:localdevpassword@postgres:5432/sre_agent?sslmode=disable"
+    ports:
+      - "8090:8090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
