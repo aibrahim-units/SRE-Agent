@@ -80,9 +80,24 @@ func main() {
 		port = "8090"
 	}
 
-	// Today we use MockLogReader + MockLLMClient. Swap these lines when connecting EFK & cloud LLM.
+	// Select log reader from environment (fallback to mock for safe local dev).
 	var reader LogReader = MockLogReader{}
+	if esURL := os.Getenv("ES_URL"); esURL != "" {
+		reader = NewElasticsearchLogReader(esURL, os.Getenv("ES_INDEX"), os.Getenv("ES_API_KEY"))
+		log.Printf("using ElasticsearchLogReader (%s)", esURL)
+	} else {
+		log.Printf("ES_URL not set; using MockLogReader")
+	}
+
+	// Select LLM client from environment (fallback to mock for safe local dev).
 	var llm LLMClient = MockLLMClient{}
+	if llmURL := os.Getenv("LLM_API_URL"); llmURL != "" {
+		llm = NewHTTPLLMClient(llmURL, os.Getenv("LLM_API_KEY"), os.Getenv("LLM_MODEL"))
+		log.Printf("using HTTPLLMClient (%s)", llmURL)
+	} else {
+		log.Printf("LLM_API_URL not set; using MockLLMClient")
+	}
+
 	executor := NewExecutorFromEnv(os.Getenv("EXECUTE_MODE"))
 
 	logs, err := reader.FetchRecentErrors()

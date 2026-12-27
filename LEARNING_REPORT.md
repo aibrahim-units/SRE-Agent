@@ -218,3 +218,86 @@
 - Authentication/authorization (OIDC + RBAC), CSRF protection, and namespace-scoped RBAC `ServiceAccount`.
 - `Dockerfile` and GKE deployment manifests (`NetworkPolicy`, gVisor/proxy, probes).
 - End-to-end HTTP handler tests (`httptest`) and live cluster validation.
+
+---
+
+# Step 5 — Elasticsearch/EFK Client, Cloud LLM HTTP Client, Dockerfile & `httptest` Suite
+
+*Updated: 2026-12-27 | Project: `/home/kali/sre-agent/` | Go: `1.27.5 linux/amd64`*
+
+## 1. What Was Implemented
+1. **Elasticsearch / EFK Log Reader (`es_reader.go`):** Real `LogReader` implementation querying `POST {ES_URL}/{ES_INDEX}/_search` for the latest 20 `ERROR`/`WARN` logs with optional `ApiKey` auth and 5-second timeout.
+2. **Cloud LLM HTTP Client (`llm_http.go`):** Real `LLMClient` implementation calling any OpenAI-compatible chat-completions endpoint (`LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL`), requesting `json_object` output, warning the model that log text is untrusted, and validating required fields (`suggestion`, `command`).
+3. **Environment-Driven Wiring (`main.go`):** Uses `ElasticsearchLogReader` when `ES_URL` is set (else `MockLogReader`) and `HTTPLLMClient` when `LLM_API_URL` is set (else `MockLLMClient`).
+4. **Production Multi-Stage `Dockerfile`:** Builds a static Linux `amd64` Go binary with `golang:1.27-alpine` and runs it inside `gcr.io/distroless/static-debian12:nonroot` (no shell, non-root user, `EXECUTE_MODE=dry-run` default).
+5. **HTTP Mock Tests (`es_llm_test.go`):** 3 `httptest.NewServer` unit tests covering ES hit parsing + `ApiKey` header, strict LLM JSON parsing + `Bearer` header, and malformed LLM JSON rejection.
+
+## 2. Why We Need It
+- **Real integrations without breaking local dev:** Env-var switching lets engineers develop offline with mocks and turn on real EFK / LLM in GKE with zero code edits.
+- **No external dependencies:** Staying on Go's standard library keeps the binary fast to compile, easy to audit, and small.
+- **Distroless non-root container:** Minimizes attack surface in GKE (no shell, package manager, or root privileges).
+- **`httptest` tests:** Verify JSON parsing, headers, and error paths deterministically without hitting live services or spending LLM tokens.
+
+## 3. Files Created or Modified
+| File | Status | Purpose |
+| :--- | :--- | :--- |
+| `es_reader.go` | Created | `ElasticsearchLogReader` implementing `LogReader`. |
+| `llm_http.go` | Created | `HTTPLLMClient` implementing `LLMClient`. |
+| `Dockerfile` | Created | Multi-stage static Go build + distroless non-root runtime. |
+| `es_llm_test.go` | Created | `httptest` unit tests for ES reader and HTTP LLM client. |
+| `main.go` | Modified | Env-driven selection of `LogReader` and `LLMClient` with startup logging. |
+| `sre-agent` | Rebuilt | Compiled Linux amd64 binary (14 MB; ignored by Git). |
+
+## 4. Exact Code Summary / Key Changes
+- **`es_reader.go`:** `NewElasticsearchLogReader(baseURL, index, apiKey)` defaults index to `"logs-*"` and sets `http.Client{Timeout: 5 * time.Second}`. `FetchRecentErrors()` sends a `terms` query on `level`, sets `Authorization: ApiKey ...` if provided, checks HTTP `2xx`, and maps `_id`, `@timestamp`, `kubernetes.namespace_name`, `kubernetes.pod_name`, `level`, and `message` into `[]LogEntry`.
+- **`llm_http.go`:** `NewHTTPLLMClient(apiURL, apiKey, model)` defaults model to `"gpt-4o-mini"` and sets `http.Client{Timeout: 15 * time.Second}`. `AnalyzeLog(entry)` sends system + user messages with `response_format: {"type":"json_object"}`, decodes `choices[0].message.content` into `RecommendationDraft`, and rejects empty `suggestion`/`command`.
+- **`main.go`:** Checks `os.Getenv("ES_URL")` and `os.Getenv("LLM_API_URL")`, logging which implementation is active (without logging any API key).
+- **`Dockerfile`:** `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags="-s -w" -o /sre-agent .` copied into `gcr.io/distroless/static-debian12:nonroot`.
+
+## 5. How the New Code Works
+- If no env vars are set (`ES_URL`, `LLM_API_URL`, `EXECUTE_MODE`), the app runs identically to Step 4 using `MockLogReader`, `MockLLMClient`, and `DryRunExecutor`.
+- When `ES_URL` is set, startup queries Elasticsearch over HTTP/HTTPS with a 5s timeout.
+- When `LLM_API_URL` is set, startup asks the configured LLM API for a structured JSON fix per log entry; every proposed command still passes through `ValidateCommand` before entering the approval queue.
+
+## 6. How It Connects to Existing Components
+- `ElasticsearchLogReader` implements `LogReader` (`logs.go`).
+- `HTTPLLMClient` implements `LLMClient` (`llm.go`) and returns `RecommendationDraft`.
+- `main.go` injects both into the existing `buildRecommendations(logs, llm)` pipeline (`approvals.go`), which continues to validate every command via `ValidateCommand` (`guardrails.go`).
+
+## 7. New Go Concepts Introduced
+- **Outbound HTTP requests (`http.NewRequest`, `http.Client{Timeout}`, `defer resp.Body.Close()`):** Always set timeouts and close response bodies to prevent hangs and socket leaks.
+- **Dynamic JSON maps (`map[string]any`) vs. typed structs (`esSearchResponse`, `chatCompletionRequest`).**
+- **Nested unmarshaling:** Decoding an outer API envelope (`choices[0].message.content`) and then unmarshaling the inner JSON string into `RecommendationDraft`.
+- **In-process HTTP mock testing (`net/http/httptest.NewServer`).**
+- **Static analysis (`go vet ./...`).**
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Step | Command / Action | Result |
+| :--- | :--- | :--- |
+| Step 5 static check | `go vet ./...` | **Pass** (0 issues). |
+| Step 5 unit tests | `go test -v ./...` | **Pass (7/7):** 4 previous tests + `TestElasticsearchLogReader_ParsesHits`, `TestHTTPLLMClient_ParsesStrictDraft`, `TestHTTPLLMClient_RejectsMalformedJSON` (`0.024s`). |
+| Step 5 build | `go build -buildvcs=false -o sre-agent .` | **Pass** (`14M` binary). |
+
+**Not tested:** `docker build` (not executed this turn), live Elasticsearch cluster, live Cloud LLM API, and live `kubectl` execution against GKE.
+
+## 9. Security Considerations
+**Added in Step 5:**
+- **Prompt-injection hardening:** System prompt explicitly tells the LLM to treat log text as untrusted data; deterministic `ValidateCommand` guardrails still enforce command policy regardless of LLM output.
+- **Secrets from env only:** `ES_API_KEY` and `LLM_API_KEY` are read exclusively from environment variables and never logged or hardcoded.
+- **Non-root distroless container:** No shell in final image; defaults to `EXECUTE_MODE=dry-run`.
+- **Bounded HTTP timeouts:** 5s for Elasticsearch, 15s for LLM API.
+
+**Remaining gaps (before production GKE):**
+- No authentication/authorization (OIDC + RBAC) or CSRF tokens on the Web UI.
+- No PostgreSQL persistence for incidents, decisions, or audit trail.
+- No GKE manifests yet (`Deployment`, `Service`, namespace-scoped `Role`/`RoleBinding`, `NetworkPolicy`, `External Secrets` / Secret Manager integration).
+- No TLS configuration inside the Go server (rely on GKE Ingress / mesh or add TLS).
+
+## 10. What Remains Unimplemented (Planned Only)
+- PostgreSQL persistence store (with PgBouncer + daily partitioning for high write volume).
+- GKE deployment manifests (`Deployment`, `Service`, `ServiceAccount` + minimal RBAC, `NetworkPolicy`, `livenessProbe`/`readinessProbe`).
+- Authentication/authorization (Google SSO/OIDC + RBAC) and CSRF protection.
+- Periodic background polling loop for EFK logs (currently fetched once on startup).
+- End-to-end `docker build` verification and live GKE/EFK integration test.
