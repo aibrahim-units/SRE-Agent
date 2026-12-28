@@ -1,10 +1,8 @@
-package main
+package domain
 
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 )
 
@@ -45,19 +43,6 @@ func TestModeController(t *testing.T) {
 
 	if err := mc.Set(ModeTicket); err != nil {
 		t.Fatalf("expected switching back to ticket to succeed, got: %v", err)
-	}
-}
-
-func TestOptionalBasicAuth_ExemptsGitHubWebhook(t *testing.T) {
-	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusAccepted)
-	})
-	handler := withOptionalBasicAuth("admin", "secret", inner)
-
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/webhooks/github-actions", nil))
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("expected /webhooks/github-actions to bypass Basic Auth (202), got %d", rec.Code)
 	}
 }
 

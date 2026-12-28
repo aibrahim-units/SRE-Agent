@@ -1183,3 +1183,78 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 - Wiring the user's real `SLACK_WEBHOOK_URL`, `JIRA_OWNER_SLACK_MENTION`, and `SLACK_USER_MAP` into Kubernetes Secrets when ready.
 - Configuring GitHub repo secrets (`SRE_AGENT_WEBHOOK_URL`, `GITHUB_WEBHOOK_SECRET`).
 - Replacing interim Basic Auth with Google SSO / OIDC + RBAC and enabling `Secure: true` on the `sre_csrf` cookie behind TLS.
+
+
+---
+
+# Report: Reorganizing Go Source into `cmd/` and `internal/` Packages
+
+## 1. What Was Implemented
+- Reorganized all 23 flat root-level `.go` files into an idiomatic Go package layout using `cmd/sre-agent/` and `internal/`.
+- Exported only the symbols required across package boundaries and kept internal helpers unexported.
+- Removed the unused `buildRecommendations` helper from the old `approvals.go` (superseded by `internal/poller.Poller`).
+- Updated [Dockerfile](Dockerfile) to copy `cmd/` and `internal/` and build `./cmd/sre-agent`.
+- Updated [README.md](README.md) with the new project layout, `go build ./cmd/sre-agent`, `client-go` description, and `SLACK_USER_MAP`.
+
+## 2. Why We Need It
+- Having 23 `.go` files in a single `package main` root directory makes navigation, testing, and ownership harder as the project grows.
+- Grouping code into focused `internal/` packages enforces clear boundaries, eliminates accidental coupling, and prevents external modules from importing internal implementation details.
+
+## 3. Files Created or Modified
+- **Created:**
+  - `cmd/sre-agent/main.go`
+  - `internal/domain/{types.go, mode.go, mode_test.go}`
+  - `internal/logs/{reader.go, elasticsearch.go, elasticsearch_test.go}`
+  - `internal/llm/{client.go, http.go, http_test.go}`
+  - `internal/k8s/{guardrails.go, guardrails_test.go, executor.go, executor_test.go}`
+  - `internal/store/{store.go, memory.go, postgres.go, store_test.go}`
+  - `internal/poller/{poller.go, poller_test.go}`
+  - `internal/notify/{jira.go, slack.go, notify_test.go}`
+  - `internal/security/{security.go, security_test.go}`
+- **Deleted:** all 23 old root-level `.go` files.
+- **Modified:** `Dockerfile`, `README.md`, `LEARNING_REPORT.md`.
+
+## 4. Exact Code Changes
+- Split shared types (`LogEntry`, `RecommendationDraft`, `Recommendation`, `JiraTicket`, `PipelineEvent`) into `internal/domain/types.go`.
+- Renamed `ApprovalStore` → `MemoryStore` inside `internal/store/memory.go` and `NewStoreFromEnv` → `NewFromEnv` inside `internal/store/store.go`.
+- Exported `ParseSlackUserMap` in `internal/notify` and security helpers (`CSRFCookieName`, `EnsureCSRFCookie`, `VerifyCSRFToken`, `VerifyGitHubSignature`, `WithSecurityHeaders`, `WithOptionalBasicAuth`) in `internal/security`.
+- Updated `Dockerfile`: `COPY cmd/ ./cmd/`, `COPY internal/ ./internal/`, and `go build ... -o /sre-agent ./cmd/sre-agent`.
+
+## 5. How the New Code Works
+- Strict acyclic dependency graph (zero circular imports):
+  - `domain` → stdlib only
+  - `logs`, `llm`, `notify`, `store` → `domain`
+  - `k8s` → stdlib + `client-go`
+  - `poller` → `domain`, `logs`, `llm`, `k8s`, `store`
+  - `security` → stdlib
+  - `cmd/sre-agent` → wires all `internal/*` packages together.
+
+## 6. How It Connects to Existing Components
+- `.github/workflows/ci.yml` already runs `go vet ./...` and `go test -v ./...`, which automatically discover every package under `cmd/` and `internal/`.
+- Runtime behavior, routes, environment variables, PostgreSQL schema, and Kubernetes manifests remain unchanged.
+
+## 7. New Go Concepts Introduced
+- **`internal/` directory convention:** Go compiler enforces that packages inside `internal/` can only be imported by code inside the same parent tree (`sre-agent`).
+- **`cmd/<binary>/main.go` layout:** standard Go convention separating executable wiring from reusable/testable packages.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Static analysis | `go vet ./...` | **Pass** (0 issues across all packages). |
+| Unit tests | `go test -v ./...` | **Pass (20/20 across 8 test packages).** |
+| Binary build | `go build -buildvcs=false -o /tmp/sre-agent-check ./cmd/sre-agent` | **Pass** (removed temp binary after check). |
+
+**Not tested:**
+- Docker image rebuild with the updated `Dockerfile` and redeploy to `axon-cluster` (Docker build wasn't re-run after this pure package move).
+
+## 9. Security Considerations
+- `internal/` prevents external consumers from bypassing package boundaries.
+- Guardrails, CSRF protection, HMAC-SHA256 verification, Basic Auth exemptions, and distroless runtime remain intact.
+- No secrets or credentials were added.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Rebuilding `sre-agent:local` from the updated `Dockerfile` when ready to redeploy to `axon-cluster`.
+- Wiring real `SLACK_WEBHOOK_URL`, `JIRA_OWNER_SLACK_MENTION`, and `SLACK_USER_MAP` in Kubernetes Secrets and GitHub Actions secrets.
+- Replacing interim Basic Auth with Google SSO / OIDC + RBAC and enabling `Secure: true` on the `sre_csrf` cookie behind TLS.

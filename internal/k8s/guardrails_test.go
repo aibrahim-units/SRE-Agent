@@ -1,4 +1,4 @@
-package main
+package k8s
 
 import (
 	"context"
@@ -58,20 +58,5 @@ func TestDryRunExecutor(t *testing.T) {
 	}
 	if _, err := exec.Execute(context.Background(), "kubectl delete ns payments"); !errors.Is(err, ErrCommandBlocked) {
 		t.Fatalf("expected ErrCommandBlocked, got: %v", err)
-	}
-}
-
-func TestApprovalStore_PreventsDoubleDecision(t *testing.T) {
-	store := NewApprovalStore([]Recommendation{
-		{ID: "rec-1", Status: "pending"},
-	})
-	if _, err := store.Decide("rec-1", "approved"); err != nil {
-		t.Fatalf("first decide failed: %v", err)
-	}
-	if _, err := store.Decide("rec-1", "rejected"); !errors.Is(err, ErrAlreadyDecided) {
-		t.Fatalf("expected ErrAlreadyDecided, got: %v", err)
-	}
-	if _, err := store.Decide("missing", "approved"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("expected ErrNotFound, got: %v", err)
 	}
 }

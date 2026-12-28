@@ -1,5 +1,5 @@
-# Compiled binary
-sre-agent
+# Compiled binary (root only, do not ignore cmd/sre-agent/)
+/sre-agent
 
 # Secrets (never commit API keys or kubeconfigs!)
 .env

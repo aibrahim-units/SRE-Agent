@@ -1,4 +1,4 @@
-package main
+package notify
 
 import (
 	"bytes"
@@ -8,27 +8,19 @@ import (
 	"net/http"
 	"strings"
 	"time"
-)
 
-// PipelineEvent represents a failed GitHub Actions run sent to /webhooks/github-actions.
-type PipelineEvent struct {
-	Repo     string `json:"repo"`
-	Workflow string `json:"workflow"`
-	Actor    string `json:"actor"`
-	Status   string `json:"status"`
-	RunURL   string `json:"run_url"`
-	Logs     string `json:"logs"`
-}
+	"sre-agent/internal/domain"
+)
 
 // Notifier delivers alerts to Slack (or logs locally when SLACK_WEBHOOK_URL is unset).
 type Notifier interface {
-	NotifyTicketCreated(rec Recommendation, ticket JiraTicket, ownerMention string) error
-	NotifyPipelineFailure(ev PipelineEvent, draft RecommendationDraft) error
+	NotifyTicketCreated(rec domain.Recommendation, ticket domain.JiraTicket, ownerMention string) error
+	NotifyPipelineFailure(ev domain.PipelineEvent, draft domain.RecommendationDraft) error
 }
 
-// parseSlackUserMap parses comma-separated "github_user=SLACK_USER_ID" pairs.
+// ParseSlackUserMap parses comma-separated "github_user=SLACK_USER_ID" pairs.
 // Keys are normalized to lowercase so lookups are case-insensitive.
-func parseSlackUserMap(raw string) map[string]string {
+func ParseSlackUserMap(raw string) map[string]string {
 	out := make(map[string]string)
 	for _, entry := range strings.Split(raw, ",") {
 		kv := strings.SplitN(strings.TrimSpace(entry), "=", 2)
@@ -63,7 +55,7 @@ type LogNotifier struct {
 	UserMap map[string]string
 }
 
-func (n LogNotifier) NotifyTicketCreated(rec Recommendation, ticket JiraTicket, ownerMention string) error {
+func (n LogNotifier) NotifyTicketCreated(rec domain.Recommendation, ticket domain.JiraTicket, ownerMention string) error {
 	prefix := ""
 	if target := strings.TrimSpace(ownerMention); target != "" {
 		prefix = target + " "
@@ -73,7 +65,7 @@ func (n LogNotifier) NotifyTicketCreated(rec Recommendation, ticket JiraTicket, 
 	return nil
 }
 
-func (n LogNotifier) NotifyPipelineFailure(ev PipelineEvent, draft RecommendationDraft) error {
+func (n LogNotifier) NotifyPipelineFailure(ev domain.PipelineEvent, draft domain.RecommendationDraft) error {
 	mention := formatSlackActorMention(ev.Actor, n.UserMap)
 	log.Printf("[MOCK SLACK] %s pipeline %s in %s failed (%s). Fix: %s | Run: %s",
 		mention, ev.Workflow, ev.Repo, ev.Status, draft.Suggestion, ev.RunURL)
@@ -122,7 +114,7 @@ func (s *SlackWebhookNotifier) post(text string) error {
 	return nil
 }
 
-func (s *SlackWebhookNotifier) NotifyTicketCreated(rec Recommendation, ticket JiraTicket, ownerMention string) error {
+func (s *SlackWebhookNotifier) NotifyTicketCreated(rec domain.Recommendation, ticket domain.JiraTicket, ownerMention string) error {
 	target := strings.TrimSpace(ownerMention)
 	if target == "" {
 		target = "<!here>"
@@ -134,7 +126,7 @@ func (s *SlackWebhookNotifier) NotifyTicketCreated(rec Recommendation, ticket Ji
 	return s.post(msg)
 }
 
-func (s *SlackWebhookNotifier) NotifyPipelineFailure(ev PipelineEvent, draft RecommendationDraft) error {
+func (s *SlackWebhookNotifier) NotifyPipelineFailure(ev domain.PipelineEvent, draft domain.RecommendationDraft) error {
 	mention := formatSlackActorMention(ev.Actor, s.UserMap)
 	msg := fmt.Sprintf(
 		"<!here> *GitHub Actions pipeline failed* (triggered by *%s*)\n• *Repo:* `%s`\n• *Workflow:* `%s`\n• *Run:* <%s|View Run>\n• *Likely Cause:* %s\n• *How to Fix:* %s",

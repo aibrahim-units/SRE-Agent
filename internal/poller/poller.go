@@ -1,17 +1,23 @@
-package main
+package poller
 
 import (
 	"context"
 	"log"
 	"time"
+
+	"sre-agent/internal/domain"
+	"sre-agent/internal/k8s"
+	"sre-agent/internal/llm"
+	"sre-agent/internal/logs"
+	"sre-agent/internal/store"
 )
 
-// Poller periodically reads logs from LogReader, analyzes unseen entries with LLMClient,
-// checks commands through ValidateCommand, and adds new items to ApprovalStore.
+// Poller periodically reads logs, analyzes unseen entries with an LLM,
+// checks commands through k8s guardrails, and stores new recommendations.
 type Poller struct {
-	Reader   LogReader
-	LLM      LLMClient
-	Store    RecommendationStore
+	Reader   logs.Reader
+	LLM      llm.Client
+	Store    store.RecommendationStore
 	Interval time.Duration
 }
 
@@ -34,7 +40,7 @@ func (p *Poller) PollOnce() (int, error) {
 			continue
 		}
 
-		rec := Recommendation{
+		rec := domain.Recommendation{
 			ID:         "rec-" + entry.ID,
 			LogID:      entry.ID,
 			Namespace:  entry.Namespace,
@@ -46,7 +52,7 @@ func (p *Poller) PollOnce() (int, error) {
 			Status:     "pending",
 			UpdatedAt:  time.Now().UTC(),
 		}
-		if _, err := ValidateCommand(rec.Command); err != nil {
+		if _, err := k8s.ValidateCommand(rec.Command); err != nil {
 			rec.Status = "rejected"
 			rec.ExecutionResult = err.Error()
 		}

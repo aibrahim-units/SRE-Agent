@@ -26,12 +26,28 @@ EFK / Elasticsearch ──poll──► Poller ──► LLMClient ──► Val
 GitHub Actions (on failure) ──HMAC──► /webhooks/github-actions ──► LLMClient ──► Slack (@actor)
 ```
 
+## Project Layout
+
+```text
+cmd/sre-agent/         # Entry point, HTTP server & routing (main.go)
+internal/domain/       # Core types & operating mode controller (ticket vs sre)
+internal/logs/         # Log ingestion (Mock & Elasticsearch EFK reader)
+internal/llm/          # Guardrailed LLM client (Mock & OpenAI-compatible HTTP)
+internal/k8s/          # Safety guardrails & typed client-go executor
+internal/store/        # Persistence (in-memory & pgx/v5 PostgreSQL store)
+internal/poller/       # Background log polling loop
+internal/notify/       # Jira Cloud & Slack webhook/user-map notifications
+internal/security/     # CSRF, HMAC-SHA256, Basic Auth & security headers
+k8s/                   # GKE manifests (+ k8s/k3d/ for local k3d PostgreSQL)
+migrations/            # PostgreSQL schema & partitioned audit_events
+```
+
 ## Quick Start (Local Mock Mode)
 
 ```bash
 go vet ./...
 go test -v ./...
-go build -o sre-agent .
+go build -o sre-agent ./cmd/sre-agent
 ./sre-agent
 ```
 
@@ -51,7 +67,7 @@ Loads `migrations/001_init.sql` automatically into PostgreSQL 16 and starts `sre
 | :--- | :--- | :--- |
 | `PORT` | `8090` | HTTP listen port |
 | `AGENT_MODE` | `ticket` | `ticket` (manual DevOps) or `sre` (vacation/on-call HITL) |
-| `EXECUTE_MODE` | `dry-run` | `dry-run` or `live` (direct `kubectl`, no shell) |
+| `EXECUTE_MODE` | `dry-run` | `dry-run` or `live` (typed `client-go` API calls, no shell) |
 | `POLL_INTERVAL` | `30s` | Background log polling interval |
 | `ES_URL` | *(empty → mock)* | Elasticsearch base URL |
 | `ES_INDEX` | `logs-*` | Elasticsearch index pattern |
@@ -67,6 +83,7 @@ Loads `migrations/001_init.sql` automatically into PostgreSQL 16 and starts `sre
 | `JIRA_ISSUE_TYPE` | `Bug` | Jira issue type |
 | `JIRA_OWNER_SLACK_MENTION` | `<!here>` | Slack mention (e.g. `<@U12345>`) notified on new tickets |
 | `SLACK_WEBHOOK_URL` | *(empty → log)* | Slack Incoming Webhook URL |
+| `SLACK_USER_MAP` | *(empty)* | Optional `github_user=SLACK_ID` CSV for real `<@U...>` pings |
 | `GITHUB_WEBHOOK_SECRET` | *(empty)* | HMAC-SHA256 secret for `/webhooks/github-actions` |
 | `UI_USERNAME` / `UI_PASSWORD` | *(empty)* | Optional HTTP Basic Auth (exempts `/healthz` and webhook) |
 

@@ -1,4 +1,4 @@
-package main
+package k8s
 
 import (
 	"errors"
@@ -6,10 +6,8 @@ import (
 	"strings"
 )
 
-var (
-	// ErrCommandBlocked is returned when a proposed command violates guardrail policy.
-	ErrCommandBlocked = errors.New("command blocked by guardrails")
-)
+// ErrCommandBlocked is returned when a proposed command violates guardrail policy.
+var ErrCommandBlocked = errors.New("command blocked by guardrails")
 
 var forbiddenShellTokens = []string{";", "&&", "||", "|", "`", "$(", ">", "<", "\n", "\r"}
 
@@ -38,7 +36,7 @@ var allowedSubcommands = map[string]bool{
 }
 
 // ValidateCommand checks a proposed kubectl command against strict safety rules
-// and returns the split argument slice (safe for exec.Command without a shell).
+// and returns the split argument slice.
 func ValidateCommand(raw string) ([]string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -59,7 +57,6 @@ func ValidateCommand(raw string) ([]string, error) {
 		return nil, fmt.Errorf("%w: only kubectl is allowed, got %q", ErrCommandBlocked, args[0])
 	}
 
-	// Reject any forbidden keyword or namespace anywhere in the arguments.
 	subcmd := ""
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
@@ -69,7 +66,6 @@ func ValidateCommand(raw string) ([]string, error) {
 			return nil, fmt.Errorf("%w: forbidden keyword %q", ErrCommandBlocked, arg)
 		}
 
-		// Skip the namespace flag value when locating the kubectl subcommand.
 		if (arg == "-n" || arg == "--namespace") && i+1 < len(args) {
 			ns := strings.ToLower(args[i+1])
 			if forbiddenKeywords[ns] {

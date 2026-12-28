@@ -1,4 +1,4 @@
-package main
+package security
 
 import (
 	"crypto/hmac"
@@ -10,9 +10,8 @@ import (
 	"strings"
 )
 
-const csrfCookieName = "sre_csrf"
+const CSRFCookieName = "sre_csrf"
 
-// generateCSRFToken returns a cryptographically random 32-byte hex token.
 func generateCSRFToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -21,9 +20,9 @@ func generateCSRFToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// ensureCSRFCookie returns the existing CSRF cookie token or sets a new one.
-func ensureCSRFCookie(w http.ResponseWriter, r *http.Request) (string, error) {
-	if c, err := r.Cookie(csrfCookieName); err == nil && c.Value != "" {
+// EnsureCSRFCookie returns the existing CSRF cookie token or sets a new one.
+func EnsureCSRFCookie(w http.ResponseWriter, r *http.Request) (string, error) {
+	if c, err := r.Cookie(CSRFCookieName); err == nil && c.Value != "" {
 		return c.Value, nil
 	}
 	tok, err := generateCSRFToken()
@@ -31,7 +30,7 @@ func ensureCSRFCookie(w http.ResponseWriter, r *http.Request) (string, error) {
 		return "", err
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     csrfCookieName,
+		Name:     CSRFCookieName,
 		Value:    tok,
 		Path:     "/",
 		HttpOnly: true,
@@ -40,9 +39,9 @@ func ensureCSRFCookie(w http.ResponseWriter, r *http.Request) (string, error) {
 	return tok, nil
 }
 
-// verifyCSRFToken checks the hidden form field against the cookie in constant time.
-func verifyCSRFToken(r *http.Request) bool {
-	c, err := r.Cookie(csrfCookieName)
+// VerifyCSRFToken checks the hidden form field against the cookie in constant time.
+func VerifyCSRFToken(r *http.Request) bool {
+	c, err := r.Cookie(CSRFCookieName)
 	if err != nil || c.Value == "" {
 		return false
 	}
@@ -53,8 +52,8 @@ func verifyCSRFToken(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(formTok)) == 1
 }
 
-// verifyGitHubSignature validates X-Hub-Signature-256 (sha256=...) when a secret is configured.
-func verifyGitHubSignature(secret string, body []byte, sigHeader string) bool {
+// VerifyGitHubSignature validates X-Hub-Signature-256 (sha256=...) when a secret is configured.
+func VerifyGitHubSignature(secret string, body []byte, sigHeader string) bool {
 	if secret == "" {
 		return true
 	}
@@ -67,8 +66,8 @@ func verifyGitHubSignature(secret string, body []byte, sigHeader string) bool {
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(sigHeader)) == 1
 }
 
-// withSecurityHeaders adds baseline browser security headers to every response.
-func withSecurityHeaders(next http.Handler) http.Handler {
+// WithSecurityHeaders adds baseline browser security headers to every response.
+func WithSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -77,9 +76,9 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// withOptionalBasicAuth enforces HTTP Basic Auth when username and password are set,
+// WithOptionalBasicAuth enforces HTTP Basic Auth when username and password are set,
 // while keeping /healthz (K8s probes) and /webhooks/github-actions (HMAC auth) exempt.
-func withOptionalBasicAuth(username, password string, next http.Handler) http.Handler {
+func WithOptionalBasicAuth(username, password string, next http.Handler) http.Handler {
 	if username == "" || password == "" {
 		return next
 	}

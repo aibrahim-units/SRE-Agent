@@ -1,4 +1,4 @@
-package main
+package logs
 
 import (
 	"bytes"
@@ -7,22 +7,24 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"sre-agent/internal/domain"
 )
 
-// ElasticsearchLogReader fetches recent ERROR/WARN logs from an EFK Elasticsearch endpoint.
-type ElasticsearchLogReader struct {
+// ElasticsearchReader fetches recent ERROR/WARN logs from an EFK Elasticsearch endpoint.
+type ElasticsearchReader struct {
 	BaseURL string
 	Index   string
 	APIKey  string
 	Client  *http.Client
 }
 
-// NewElasticsearchLogReader creates a reader with a sensible default index and timeout.
-func NewElasticsearchLogReader(baseURL, index, apiKey string) *ElasticsearchLogReader {
+// NewElasticsearchReader creates a reader with a sensible default index and timeout.
+func NewElasticsearchReader(baseURL, index, apiKey string) *ElasticsearchReader {
 	if strings.TrimSpace(index) == "" {
 		index = "logs-*"
 	}
-	return &ElasticsearchLogReader{
+	return &ElasticsearchReader{
 		BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		Index:   strings.TrimSpace(index),
 		APIKey:  strings.TrimSpace(apiKey),
@@ -47,7 +49,7 @@ type esSearchResponse struct {
 	} `json:"hits"`
 }
 
-func (e *ElasticsearchLogReader) FetchRecentErrors() ([]LogEntry, error) {
+func (e *ElasticsearchReader) FetchRecentErrors() ([]domain.LogEntry, error) {
 	query := map[string]any{
 		"size": 20,
 		"sort": []map[string]string{{"@timestamp": "desc"}},
@@ -92,13 +94,13 @@ func (e *ElasticsearchLogReader) FetchRecentErrors() ([]LogEntry, error) {
 		return nil, fmt.Errorf("decode es response: %w", err)
 	}
 
-	entries := make([]LogEntry, 0, len(parsed.Hits.Hits))
+	entries := make([]domain.LogEntry, 0, len(parsed.Hits.Hits))
 	for _, hit := range parsed.Hits.Hits {
 		ts, parseErr := time.Parse(time.RFC3339, hit.Source.Timestamp)
 		if parseErr != nil {
 			ts = time.Now().UTC()
 		}
-		entries = append(entries, LogEntry{
+		entries = append(entries, domain.LogEntry{
 			ID:        hit.ID,
 			Timestamp: ts,
 			Namespace: hit.Source.Kubernetes.Namespace,

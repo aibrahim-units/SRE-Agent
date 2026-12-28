@@ -1,14 +1,13 @@
-package main
+package notify
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"sre-agent/internal/domain"
 )
 
 func TestHTTPJiraClient_CreateTicket(t *testing.T) {
@@ -26,7 +25,7 @@ func TestHTTPJiraClient_CreateTicket(t *testing.T) {
 	defer srv.Close()
 
 	client := NewHTTPJiraClient(srv.URL, "sre@example.com", "tok", "SRE", "Bug")
-	ticket, err := client.CreateTicket(Recommendation{
+	ticket, err := client.CreateTicket(domain.Recommendation{
 		ID:         "rec-1",
 		Namespace:  "payments",
 		Pod:        "payments-api-1",
@@ -55,15 +54,15 @@ func TestSlackWebhookNotifier(t *testing.T) {
 
 	n := NewSlackWebhookNotifier(srv.URL)
 	if err := n.NotifyTicketCreated(
-		Recommendation{Namespace: "backend", Pod: "api-1", Risk: "medium", Issue: "500 errors", Suggestion: "Check DB pool"},
-		JiraTicket{Key: "SRE-9", URL: "https://jira.example.com/browse/SRE-9"},
+		domain.Recommendation{Namespace: "backend", Pod: "api-1", Risk: "medium", Issue: "500 errors", Suggestion: "Check DB pool"},
+		domain.JiraTicket{Key: "SRE-9", URL: "https://jira.example.com/browse/SRE-9"},
 		"<@U12345>",
 	); err != nil {
 		t.Fatalf("ticket notify failed: %v", err)
 	}
 	if err := n.NotifyPipelineFailure(
-		PipelineEvent{Repo: "org/backend", Workflow: "CI", Actor: "alice", Status: "failure", RunURL: "https://github.com/org/backend/actions/runs/1", Logs: "connection refused"},
-		RecommendationDraft{Suggestion: "Restart service"},
+		domain.PipelineEvent{Repo: "org/backend", Workflow: "CI", Actor: "alice", Status: "failure", RunURL: "https://github.com/org/backend/actions/runs/1", Logs: "connection refused"},
+		domain.RecommendationDraft{Suggestion: "Restart service"},
 	); err != nil {
 		t.Fatalf("pipeline notify failed: %v", err)
 	}
@@ -78,30 +77,8 @@ func TestSlackWebhookNotifier(t *testing.T) {
 	}
 }
 
-func TestVerifyGitHubSignature(t *testing.T) {
-	secret := "test-secret"
-	body := []byte(`{"repo":"org/backend","actor":"bob","status":"failure","logs":"OOMKilled"}`)
-
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	goodSig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-
-	if !verifyGitHubSignature(secret, body, goodSig) {
-		t.Fatalf("expected valid HMAC signature to pass")
-	}
-	if verifyGitHubSignature(secret, body, "sha256=deadbeef") {
-		t.Fatalf("expected invalid HMAC signature to fail")
-	}
-	if verifyGitHubSignature(secret, body, "") {
-		t.Fatalf("expected empty signature to fail when secret is set")
-	}
-	if !verifyGitHubSignature("", body, "") {
-		t.Fatalf("expected signature check to skip when secret is empty")
-	}
-}
-
 func TestParseSlackUserMapAndMention(t *testing.T) {
-	m := parseSlackUserMap(" Alice=U012AB3CD , badentry, bob=<@U045EF6GH>, =missing ")
+	m := ParseSlackUserMap(" Alice=U012AB3CD , badentry, bob=<@U045EF6GH>, =missing ")
 	if len(m) != 2 {
 		t.Fatalf("expected 2 valid mappings, got %d (%v)", len(m), m)
 	}

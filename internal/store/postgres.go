@@ -1,4 +1,4 @@
-package main
+package store
 
 import (
 	"context"
@@ -9,9 +9,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"sre-agent/internal/domain"
 )
 
-// PostgresStore implements RecommendationStore backed by PostgreSQL (pgxpool).
+// PostgresStore implements RecommendationStore and domain.ModeStore backed by PostgreSQL (pgxpool).
 // Uses simple query protocol mode for compatibility with PgBouncer transaction pooling.
 type PostgresStore struct {
 	pool *pgxpool.Pool
@@ -45,7 +47,7 @@ func (p *PostgresStore) Close() {
 	}
 }
 
-func (p *PostgresStore) List() []Recommendation {
+func (p *PostgresStore) List() []domain.Recommendation {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -60,9 +62,9 @@ func (p *PostgresStore) List() []Recommendation {
 	}
 	defer rows.Close()
 
-	var out []Recommendation
+	var out []domain.Recommendation
 	for rows.Next() {
-		var r Recommendation
+		var r domain.Recommendation
 		if err := rows.Scan(
 			&r.ID, &r.LogID, &r.Namespace, &r.Pod, &r.Issue,
 			&r.Suggestion, &r.Command, &r.Risk, &r.Status, &r.ExecutionResult, &r.UpdatedAt,
@@ -87,7 +89,7 @@ func (p *PostgresStore) HasLogID(logID string) bool {
 	return exists
 }
 
-func (p *PostgresStore) AddIfNew(rec Recommendation) bool {
+func (p *PostgresStore) AddIfNew(rec domain.Recommendation) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -126,17 +128,17 @@ func (p *PostgresStore) AddIfNew(rec Recommendation) bool {
 	return true
 }
 
-func (p *PostgresStore) Decide(id, newStatus string) (Recommendation, error) {
+func (p *PostgresStore) Decide(id, newStatus string) (domain.Recommendation, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		return Recommendation{}, fmt.Errorf("begin decide tx: %w", err)
+		return domain.Recommendation{}, fmt.Errorf("begin decide tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	var rec Recommendation
+	var rec domain.Recommendation
 	err = tx.QueryRow(ctx, `
 		UPDATE recommendations
 		SET status = $2, updated_at = NOW()
@@ -149,23 +151,23 @@ func (p *PostgresStore) Decide(id, newStatus string) (Recommendation, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
 		if checkErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM recommendations WHERE id = $1)`, id).Scan(&exists); checkErr == nil && exists {
-			return Recommendation{}, ErrAlreadyDecided
+			return domain.Recommendation{}, ErrAlreadyDecided
 		}
-		return Recommendation{}, ErrNotFound
+		return domain.Recommendation{}, ErrNotFound
 	}
 	if err != nil {
-		return Recommendation{}, fmt.Errorf("update recommendation: %w", err)
+		return domain.Recommendation{}, fmt.Errorf("update recommendation: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO audit_events (recommendation_id, event_type, actor, detail)
 		VALUES ($1, $2, 'human', $3)
 	`, rec.ID, "decision_"+newStatus, rec.Command); err != nil {
-		return Recommendation{}, fmt.Errorf("insert audit event: %w", err)
+		return domain.Recommendation{}, fmt.Errorf("insert audit event: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return Recommendation{}, fmt.Errorf("commit decide tx: %w", err)
+		return domain.Recommendation{}, fmt.Errorf("commit decide tx: %w", err)
 	}
 	return rec, nil
 }

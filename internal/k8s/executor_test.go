@@ -1,4 +1,4 @@
-package main
+package k8s
 
 import (
 	"context"
@@ -43,7 +43,6 @@ func TestClientGoExecutor(t *testing.T) {
 		t.Fatalf("expected Mode()=live, got %q", exec.Mode())
 	}
 
-	// 1. rollout restart adds restartedAt annotation.
 	out, err := exec.Execute(ctx, "kubectl -n payments rollout restart deploy/payments-api")
 	if err != nil {
 		t.Fatalf("rollout restart failed: %v", err)
@@ -56,13 +55,11 @@ func TestClientGoExecutor(t *testing.T) {
 		t.Fatalf("expected restartedAt annotation to be set")
 	}
 
-	// 2. rollout status returns replica counts.
 	out, err = exec.Execute(ctx, "kubectl -n payments rollout status deploy/payments-api")
 	if err != nil || !strings.Contains(out, "ready=2") {
 		t.Fatalf("unexpected rollout status: out=%q err=%v", out, err)
 	}
 
-	// 3. set resources updates memory limit.
 	if _, err := exec.Execute(ctx, "kubectl -n payments set resources deploy/payments-api --limits=memory=1Gi"); err != nil {
 		t.Fatalf("set resources failed: %v", err)
 	}
@@ -73,7 +70,6 @@ func TestClientGoExecutor(t *testing.T) {
 		t.Fatalf("expected memory limit 1Gi, got %s", gotMem.String())
 	}
 
-	// 4. scale updates replicas.
 	if _, err := exec.Execute(ctx, "kubectl -n payments scale deploy/payments-api --replicas=4"); err != nil {
 		t.Fatalf("scale failed: %v", err)
 	}
@@ -82,18 +78,15 @@ func TestClientGoExecutor(t *testing.T) {
 		t.Fatalf("expected 4 replicas, got %v", dep.Spec.Replicas)
 	}
 
-	// 5. get pods lists running pod.
 	out, err = exec.Execute(ctx, "kubectl -n payments get pods")
 	if err != nil || !strings.Contains(out, "payments-api-abc (Running)") {
 		t.Fatalf("unexpected get pods output: out=%q err=%v", out, err)
 	}
 
-	// 6. Guardrails still block unsafe commands before API calls.
 	if _, err := exec.Execute(ctx, "kubectl -n payments delete pod payments-api-abc"); !errors.Is(err, ErrCommandBlocked) {
 		t.Fatalf("expected ErrCommandBlocked, got %v", err)
 	}
 
-	// 7. Unsupported actions fail cleanly without shelling out.
 	if _, err := exec.Execute(ctx, "kubectl -n payments describe pod payments-api-abc"); err == nil {
 		t.Fatalf("expected error for unsupported describe action")
 	}

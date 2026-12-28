@@ -1,4 +1,4 @@
-package main
+package notify
 
 import (
 	"bytes"
@@ -7,25 +7,21 @@ import (
 	"net/http"
 	"strings"
 	"time"
-)
 
-// JiraTicket represents a created Jira issue returned by JiraClient.
-type JiraTicket struct {
-	Key string `json:"key"`
-	URL string `json:"url"`
-}
+	"sre-agent/internal/domain"
+)
 
 // JiraClient creates tickets for full-stack developers when backend issues are detected.
 type JiraClient interface {
-	CreateTicket(rec Recommendation) (JiraTicket, error)
+	CreateTicket(rec domain.Recommendation) (domain.JiraTicket, error)
 }
 
 // MockJiraClient returns a synthetic ticket when JIRA_URL is not configured.
 type MockJiraClient struct{}
 
-func (m MockJiraClient) CreateTicket(rec Recommendation) (JiraTicket, error) {
+func (m MockJiraClient) CreateTicket(rec domain.Recommendation) (domain.JiraTicket, error) {
 	key := "MOCK-" + strings.TrimPrefix(rec.ID, "rec-")
-	return JiraTicket{
+	return domain.JiraTicket{
 		Key: key,
 		URL: "https://jira.example.local/browse/" + key,
 	}, nil
@@ -55,7 +51,7 @@ func NewHTTPJiraClient(baseURL, email, apiToken, projectKey, issueType string) *
 	}
 }
 
-func (j *HTTPJiraClient) CreateTicket(rec Recommendation) (JiraTicket, error) {
+func (j *HTTPJiraClient) CreateTicket(rec domain.Recommendation) (domain.JiraTicket, error) {
 	summary := fmt.Sprintf("[%s/%s] %s", rec.Namespace, rec.Pod, truncate(rec.Issue, 80))
 	bodyText := fmt.Sprintf(
 		"Detected by SRE Agent\n\nNamespace: %s\nPod: %s\nRisk: %s\n\nIssue:\n%s\n\nSuggested Fix:\n%s\n\nProposed Command (NOT executed):\n%s",
@@ -85,12 +81,12 @@ func (j *HTTPJiraClient) CreateTicket(rec Recommendation) (JiraTicket, error) {
 
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return JiraTicket{}, fmt.Errorf("marshal jira payload: %w", err)
+		return domain.JiraTicket{}, fmt.Errorf("marshal jira payload: %w", err)
 	}
 
 	req, err := http.NewRequest(http.MethodPost, j.BaseURL+"/rest/api/3/issue", bytes.NewReader(raw))
 	if err != nil {
-		return JiraTicket{}, fmt.Errorf("create jira request: %w", err)
+		return domain.JiraTicket{}, fmt.Errorf("create jira request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -104,25 +100,25 @@ func (j *HTTPJiraClient) CreateTicket(rec Recommendation) (JiraTicket, error) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return JiraTicket{}, fmt.Errorf("jira request failed: %w", err)
+		return domain.JiraTicket{}, fmt.Errorf("jira request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return JiraTicket{}, fmt.Errorf("jira returned HTTP %d", resp.StatusCode)
+		return domain.JiraTicket{}, fmt.Errorf("jira returned HTTP %d", resp.StatusCode)
 	}
 
 	var parsed struct {
 		Key string `json:"key"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
-		return JiraTicket{}, fmt.Errorf("decode jira response: %w", err)
+		return domain.JiraTicket{}, fmt.Errorf("decode jira response: %w", err)
 	}
 	if parsed.Key == "" {
-		return JiraTicket{}, fmt.Errorf("jira response missing issue key")
+		return domain.JiraTicket{}, fmt.Errorf("jira response missing issue key")
 	}
 
-	return JiraTicket{
+	return domain.JiraTicket{
 		Key: parsed.Key,
 		URL: j.BaseURL + "/browse/" + parsed.Key,
 	}, nil
