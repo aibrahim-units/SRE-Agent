@@ -19,7 +19,6 @@ import {
 } from "motion/react";
 import {
   Activity,
-  ArrowRight,
   Check,
   CheckCircle2,
   ClipboardCopy,
@@ -250,7 +249,7 @@ function Count({ value, format = (n) => String(Math.round(n)), delay = 0 }: { va
     const c = animate(mv, value, { duration: 0.9, delay, ease: [0.33, 1, 0.68, 1] });
     return () => c.stop();
   }, [value, delay, reduce, mv]);
-  return <motion.span>{text}</motion.span>;
+  return <motion.span className="tabular-nums">{text}</motion.span>;
 }
 
 function Segmented<T extends string>({ items, value, onChange, label, counts }: {
@@ -601,11 +600,15 @@ export default function CorbelSREDashboard() {
   };
 
   const stats = useMemo(() => {
-    const pending = items.filter((i) => i.status === "pending").length;
+    const pendingItems = items.filter((i) => i.status === "pending");
+    const pending = pendingItems.length;
     const approved = items.filter((i) => i.status === "approved").length;
     const rejected = items.filter((i) => i.status === "rejected").length;
+    const high = pendingItems.filter((i) => i.risk === "high").length;
+    const medium = pendingItems.filter((i) => i.risk === "medium").length;
+    const low = pendingItems.filter((i) => i.risk === "low").length;
     const triaged = items.length ? Math.round(((approved + rejected) / items.length) * 100) : 100;
-    return { total: items.length, pending, approved, rejected, triaged };
+    return { total: items.length, pending, approved, rejected, high, medium, low, triaged };
   }, [items]);
 
   const filteredItems = useMemo(() => {
@@ -748,26 +751,73 @@ export default function CorbelSREDashboard() {
           {/* Main Area */}
           <main className="cb-scroll min-w-0 flex-1 px-4 pb-[120px] sm:px-6 lg:overflow-y-auto lg:pb-10 lg:pl-[104px] lg:pr-7">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-              <motion.h1 key={view} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EXPO }} className="text-[28px] font-semibold leading-none tracking-[-0.025em] lg:text-[34px]">
+              <motion.h1 key={view} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: [0.2, 0, 0, 1] }} className="text-balance text-[28px] font-semibold leading-[1.1] tracking-[-0.025em] lg:text-[34px]">
                 {titles[view]}
               </motion.h1>
               <div className="inline-flex h-[34px] items-center gap-2 rounded-full bg-[var(--cb-mint)] px-3.5 text-[13px] font-semibold text-[#14202a]">
-                <span className="cb-ping relative h-2 w-2 rounded-full bg-current" />
-                <span>{autoRefresh ? "Auto 15s" : "Paused"}</span>
-                <span className="opacity-60">·</span>
-                <span>{stats.pending} pending</span>
+                <span className="cb-ping relative h-2 w-2 rounded-full bg-current" aria-hidden="true" />
+                <span>{autoRefresh ? "Live 15s" : "Paused"}</span>
               </div>
             </div>
 
             <AnimatePresence mode="wait">
-              <motion.div key={view} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3, ease: EXPO }}>
+              <motion.div key={view} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}>
                 {loading ? (
                   <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                     {[1, 2, 3, 4].map((n) => <div key={n} className="cb-pane h-32 animate-pulse" />)}
                   </div>
                 ) : view === "dashboard" ? (
                   <div className="grid grid-cols-12 gap-4">
-                    {/* 4 Solid Corbel KPI Tiles */}
+                    {/* Operational Mode Command Banner (primary focal element) */}
+                    <section
+                      aria-label="Operational mode"
+                      className={`cb-pane col-span-12 flex flex-wrap items-center justify-between gap-4 p-5 ${isTicketMode ? "" : "border border-[#15803d]/35 bg-[#15803d]/[0.08]"}`}
+                    >
+                      <div className="grid max-w-[65ch] gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full ${isTicketMode ? "bg-[var(--cb-well)] text-[var(--cb-text)]" : "bg-[#15803d] text-white"}`} aria-hidden="true">
+                            {isTicketMode ? <Ticket size={13} /> : <ShieldAlert size={13} />}
+                          </span>
+                          <h2 className="text-[16px] font-semibold tracking-[-0.015em]">
+                            {isTicketMode ? "Manual DevOps mode active" : "On-call SRE mode active"}
+                          </h2>
+                          <span className="cb-faint rounded-full bg-[var(--cb-well)] px-2.5 py-0.5 text-[11px] font-semibold" translate="no">
+                            {session.executor}
+                          </span>
+                        </div>
+                        <p className="cb-muted text-[13.5px] leading-[1.45]">
+                          {isTicketMode
+                            ? "Cluster execution is paused so you can investigate first and create Jira tickets for developers."
+                            : "Approved remediation commands pass guardrails and execute against the cluster."}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(["high", "medium", "low"] as const).map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => { setStatusFilter("pending"); setRiskFilter(r); setView("queue"); }}
+                            className="cb-btn h-9 gap-1.5 px-3 text-xs capitalize"
+                            aria-label={`Review ${stats[r]} pending ${r} risk incidents`}
+                          >
+                            <span>{r}</span>
+                            <span className="tabular-nums font-bold">{stats[r]}</span>
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          disabled={busyKey === "mode"}
+                          onClick={() => void postAction("/mode", { mode: nextMode }, "mode", `Switched to ${nextMode.toUpperCase()} mode`)}
+                          className={`cb-btn h-9 pl-3.5 pr-4 ${isTicketMode ? "cb-btn-up" : "cb-btn-ink"}`}
+                        >
+                          {isTicketMode ? <ShieldAlert size={14} /> : <Ticket size={14} />}
+                          <span>{isTicketMode ? "Switch to SRE mode" : "Pause to ticket mode"}</span>
+                        </button>
+                      </div>
+                    </section>
+
+                    {/* 4 Solid Corbel KPI Tiles (static surfaces, tabular numerals) */}
                     <section className="col-span-12 grid grid-cols-2 gap-4 lg:grid-cols-4">
                       {[
                         { tone: "sky", label: "Total incidents", val: stats.total, sub: "Tracked recommendations" },
@@ -778,14 +828,13 @@ export default function CorbelSREDashboard() {
                         <motion.article
                           key={k.label}
                           className={`cb-tile cb-${k.tone} grid gap-2 px-5 py-4`}
-                          initial={{ opacity: 0, y: 14 }}
+                          initial={{ opacity: 0, y: 10 }}
                           animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.5, ease: CALM, delay: i * 0.06 }}
-                          whileHover={{ y: -3 }}
+                          transition={{ duration: 0.3, ease: [0.2, 0, 0, 1], delay: i * 0.04 }}
                         >
                           <p className="cb-muted text-[12.5px] font-semibold">{k.label}</p>
-                          <p className="text-[30px] font-semibold leading-none tracking-[-0.03em]">
-                            <Count value={k.val} delay={0.1} />
+                          <p className="tabular-nums text-[30px] font-semibold leading-none tracking-[-0.03em]">
+                            <Count value={k.val} delay={0.05} />
                           </p>
                           <p className="cb-faint text-xs">{k.sub}</p>
                         </motion.article>
@@ -794,20 +843,17 @@ export default function CorbelSREDashboard() {
 
                     {/* Ocean Gauge Card */}
                     <section className="cb-ocean col-span-12 flex flex-col p-5 lg:col-span-4">
-                      <h2 className="mb-3 text-[15px] font-semibold">Triage Progress</h2>
+                      <h2 className="mb-3 text-[15px] font-semibold">Triage progress</h2>
                       <Gauge score={stats.triaged} label="reviewed" />
-                      <div className="mt-4 grid gap-1">
-                        <h3 className="text-sm font-semibold">
-                          {isTicketMode ? "Manual DevOps (Ticket) Mode" : "On-Call / Vacation (SRE) Mode"}
-                        </h3>
-                        <p className="cb-muted text-[12.5px]">
-                          {isTicketMode
-                            ? "Remediation execution is paused. Create Jira tickets to hand off issues to developers."
-                            : "Approved commands pass guardrails and execute via the configured executor."}
-                        </p>
-                      </div>
-                      <button type="button" onClick={() => setView("queue")} className="mt-auto inline-flex items-center gap-1.5 self-start pt-4 text-[12.5px] font-semibold underline underline-offset-4">
-                        Open approval queue <ArrowRight size={14} />
+                      <p className="cb-muted mt-4 text-[12.5px] leading-[1.5]">
+                        Percentage of detected incidents that have been approved or declined.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => { setStatusFilter("pending"); setRiskFilter("all"); setView("queue"); }}
+                        className="cb-btn mt-4 self-start bg-white/15 text-white shadow-none backdrop-blur-sm"
+                      >
+                        Review queue
                       </button>
                     </section>
 

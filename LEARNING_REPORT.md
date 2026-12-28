@@ -2424,3 +2424,54 @@ No secrets or environment variables changed.
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Wiring real GKE backend services (`elasticsearch.backend.svc.cluster.local:9200`, `ai/postgres-0:5432`, LLM, Slack, Jira, `UI_USERNAME`/`UI_PASSWORD`).
+
+
+---
+
+# Update: Operational Mode Command Banner & Visual Refinement
+
+## 1. Objective
+Apply the `senior-creative-frontend` two-pass design workflow to elevate the SRE Agent Overview around its highest-stakes decision (manual `ticket` vs. live `sre` mode), remove generic card-lift clutter, and tighten typographic precision.
+
+## 2. Files Changed
+- `web/src/components/ui/corbel-sre-dashboard.tsx`:
+  - Added `high`, `medium`, and `low` pending counts to the `stats` memo.
+  - Added the **Operational Mode Command Banner** at the top of the Overview with current posture indicator, executor badge (`translate="no"`), interactive severity quick-jump pills (`high`/`medium`/`low` pre-filtering the Queue), and one clear mode toggle CTA (`Switch to SRE mode` / `Pause to ticket mode`).
+  - Added `tabular-nums` to `Count` and KPI totals, `text-balance` on headings, and cleaner status badge copy (`Live 15s` / `Paused`).
+  - Removed gratuitous `whileHover={{ y: -3 }}` bounce from non-interactive KPI `<article>` tiles and tightened enter/exit easing (`[0.2, 0, 0, 1]`).
+  - Replaced glued-arrow `Open approval queue →` link with a clean `Review queue` button inside the Triage Progress card and removed the unused `ArrowRight` import.
+
+## 3. Architecture Summary
+No backend, API, or Kubernetes manifest changes. Rebuilt via existing 3-stage `Dockerfile` (`node:20-alpine` → `golang:1.27-alpine` → `gcr.io/distroless/static-debian12:nonroot`).
+
+## 4. Key Tradeoffs
+- Interactive severity quick-jump buttons in the mode banner eliminate one extra navigation hop compared to opening Queue and filtering manually.
+- Keeping static KPI cards grounded (no hover lift) reserves motion strictly for interactive controls.
+
+## 5. Configuration & Secrets
+No secrets or environment variables changed.
+
+## 6. Integration Notes
+- Existing backend endpoints (`/api/session`, `/api/recommendations`, `/mode`) unchanged.
+- Deployed and verified in local `k3d` (`axon-cluster`, namespace `sre-agent`).
+
+## 7. New Concepts Introduced
+- **Two-pass creative refinement:** focal-point command banner + anti-cliché pruning (no decorative hover on static cards, no middle-dot clutter, no glued arrows).
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| 3-stage Docker build + `k3d` import | `docker build -t sre-agent:dev .` + `k3d image import sre-agent:dev -c axon-cluster` | **Pass** (`tsc -b && vite build` `9.7s`, image built `11.5s`, context `69.12kB`). |
+| Rollout in `k3d` | `kubectl -n sre-agent rollout restart deploy/sre-agent` + `rollout status` | **Pass** (`deployment "sre-agent" successfully rolled out`). |
+| In-cluster `/healthz` & `/api/session` | `busybox:1.36` `wget` inside `sre-agent` namespace | **Pass** (`sre-agent-9f98b6444-qt86m` `1/1 Running`, `ok`, `executor: dry-run`, `mode: ticket`). |
+
+**Not tested:**
+- Live browser visual/responsive inspection and GKE staging deployment (triggered on push to `main`).
+
+## 9. Security Considerations
+- No new dependencies added; image remains non-root distroless (`USER 65532:65532`).
+
+## 10. What Remains Unimplemented (Planned Only)
+- Wiring real GKE backend services (`elasticsearch.backend.svc.cluster.local:9200`, `ai/postgres-0:5432`, LLM, Slack, Jira, `UI_USERNAME`/`UI_PASSWORD`).
