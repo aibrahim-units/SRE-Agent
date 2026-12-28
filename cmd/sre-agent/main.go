@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
+	"path"
 	"strings"
 	"syscall"
 	"time"
@@ -221,21 +222,20 @@ func main() {
 			return
 		}
 
-		distDir := "web/dist"
-		indexPath := filepath.Join(distDir, "index.html")
-		if info, statErr := os.Stat(indexPath); statErr == nil && !info.IsDir() {
-			clean := filepath.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
-			if clean != "/" && !strings.HasPrefix(clean, "/api/") {
-				candidate := filepath.Join(distDir, strings.TrimPrefix(clean, "/"))
-				if strings.HasPrefix(candidate, filepath.Clean(distDir)+string(os.PathSeparator)) {
-					if fi, cErr := os.Stat(candidate); cErr == nil && !fi.IsDir() {
-						http.ServeFile(w, r, candidate)
+		if distRoot, rootErr := os.OpenRoot("web/dist"); rootErr == nil {
+			defer func() { _ = distRoot.Close() }()
+			distFS := distRoot.FS()
+			if info, statErr := fs.Stat(distFS, "index.html"); statErr == nil && !info.IsDir() {
+				rel := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(r.URL.Path, "/")), "/")
+				if rel != "" && rel != "." && !strings.HasPrefix(rel, "api/") && fs.ValidPath(rel) {
+					if fi, cErr := fs.Stat(distFS, rel); cErr == nil && !fi.IsDir() {
+						http.ServeFileFS(w, r, distFS, rel)
 						return
 					}
 				}
+				http.ServeFileFS(w, r, distFS, "index.html")
+				return
 			}
-			http.ServeFile(w, r, indexPath)
-			return
 		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
