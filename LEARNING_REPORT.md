@@ -2135,3 +2135,48 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Re-running `workflow_dispatch` on GitHub Actions to apply `k8s/virtualserver.yaml` and roll out the latest signed image.
+
+
+---
+
+# Report: Keep `k8s/k3d/` Local Only via `.gitignore`
+
+## 1. What Was Implemented
+- Added `k8s/k3d/` to [.gitignore](.gitignore).
+- Untracked `k8s/k3d/postgres.yaml` from Git via `git rm -r --cached k8s/k3d` while keeping the file on local disk for k3d development.
+
+## 2. Why We Need It
+- `k8s/k3d/` is strictly for local development and should never appear in staging/production Git repos or trigger CI security scans.
+
+## 3. Files Created or Modified
+- **Modified:** `.gitignore` (`k8s/k3d/`).
+- **Untracked (kept on local disk):** `k8s/k3d/postgres.yaml`.
+- **Updated:** `LEARNING_REPORT.md` (this report).
+
+## 4. Exact Code Changes
+- Added `k8s/k3d/` to `.gitignore`.
+
+## 5. How the New Code Works
+- Local k3d development continues working unchanged, while Git and GitHub Actions only see the 8 production GKE manifests.
+
+## 6. How It Connects to Existing Components
+- Eliminates dev-only manifest noise from `origin` and `work` repositories permanently.
+
+## 7. New Concepts Introduced
+- **`git rm --cached`:** removes a file from Git tracking without deleting it from your local filesystem.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Local file intact | `ls -la k8s/k3d/` | **Pass** (`postgres.yaml` still exists on disk). |
+
+**Not tested:**
+- Running `workflow_dispatch` after push (expected clean with only GKE manifests in Git).
+
+## 9. Security Considerations
+- Dev-only PostgreSQL placeholder credentials are no longer tracked in future commits.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Re-running `workflow_dispatch` to complete `virtualserver.yaml` apply and verify the green Slack card.

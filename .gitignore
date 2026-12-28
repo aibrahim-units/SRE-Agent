@@ -1,6 +1,9 @@
 # Compiled binary (root only, do not ignore cmd/sre-agent/)
 /sre-agent
 
+# Local dev-only k3d manifests (kept locally, never pushed to Git)
+k8s/k3d/
+
 # Secrets (never commit API keys or kubeconfigs!)
 .env
 *.kubeconfig
