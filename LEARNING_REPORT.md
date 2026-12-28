@@ -1849,3 +1849,46 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Re-running the `staging` workflow to verify deployment and inspect the final Slack card with report buttons.
+
+
+---
+
+# Report: Trigger Staging Pipeline Automatically on Push to `main` and `staging`
+
+## 1. What Was Implemented
+- Added `main` to `on.push.branches` in [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml) alongside `staging`.
+
+## 2. Why We Need It
+- Previously the workflow only triggered on `push` to `staging` or manual `workflow_dispatch`, so pushes to `main` did not trigger the pipeline automatically.
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml` (+1 line: `- main`).
+- **Updated:** `LEARNING_REPORT.md` (this report).
+
+## 4. Exact Code Changes
+- `on.push.branches` now lists `main` and `staging`.
+
+## 5. How the New Code Works
+- Every push to `main` or `staging` automatically triggers change detection, runs only the relevant CI/security jobs, deploys updates to staging GKE, and posts the Slack Block Kit card.
+
+## 6. How It Connects to Existing Components
+- Works alongside existing `changes` filtering so docs-only commits (e.g., `LEARNING_REPORT.md`) skip unnecessary builds/deploys.
+
+## 7. New Concepts Introduced
+- Branch-scoped `on.push.branches` triggers combined with path-based change detection.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (verified before push). |
+
+**Not tested:**
+- Live GitHub Actions run (will trigger automatically upon this push to `main`).
+
+## 9. Security Considerations
+- All blocking DevSecOps gates remain enabled on every automated push.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Creating a dedicated `staging` branch later if you want to separate `main` development from staging deployments.
