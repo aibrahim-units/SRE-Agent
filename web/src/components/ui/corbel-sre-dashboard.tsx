@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -13,7 +12,6 @@ import {
   animate,
   motion,
   useMotionValue,
-  useMotionValueEvent,
   useReducedMotion,
   useTransform,
 } from "motion/react";
@@ -341,60 +339,6 @@ function Segmented<T extends string>({ items, value, onChange, label, counts }: 
           </button>
         );
       })}
-    </div>
-  );
-}
-
-const TICKS = 31;
-const GAUGE_ARC = "M30 125 A90 90 0 0 1 210 125";
-const TICK_LINES = Array.from({ length: TICKS }, (_, i) => {
-  const a = Math.PI - (i / (TICKS - 1)) * Math.PI;
-  const r1 = 104, r2 = i % 5 === 0 ? 113 : 109;
-  return { x1: 120 + r1 * Math.cos(a), y1: 125 - r1 * Math.sin(a), x2: 120 + r2 * Math.cos(a), y2: 125 - r2 * Math.sin(a) };
-});
-
-function Gauge({ score, label }: { score: number; label: string }) {
-  const id = useId().replace(/:/g, "");
-  const reduce = useReducedMotion();
-  const v = useMotionValue(0);
-  useEffect(() => {
-    if (reduce) { v.set(score); return; }
-    const c = animate(v, score, { duration: 1.4, ease: IN_OUT });
-    return () => c.stop();
-  }, [score, reduce, v]);
-  const len = useTransform(v, (x) => x / 100);
-  const kx = useTransform(v, (x) => 120 + 90 * Math.cos(Math.PI - (x / 100) * Math.PI));
-  const ky = useTransform(v, (x) => 125 - 90 * Math.sin(Math.PI - (x / 100) * Math.PI));
-  const txt = useTransform(v, (x) => `${Math.round(x)}%`);
-  const [lit, setLit] = useState(-1);
-  useMotionValueEvent(v, "change", (x) => {
-    const n = x > 0.5 ? Math.round((x / 100) * (TICKS - 1)) : -1;
-    setLit((p) => (p === n ? p : n));
-  });
-  return (
-    <div className="relative mx-auto w-full max-w-[280px]">
-      <svg viewBox="0 0 240 136" className="block h-auto w-full overflow-visible" role="img" aria-label={`${label} ${score}%`}>
-        <defs>
-          <linearGradient id={`${id}g`} x1="0" x2="1" y1="0" y2="0">
-            <stop offset="0" style={{ stopColor: "var(--cb-c2)" }} />
-            <stop offset=".55" style={{ stopColor: "var(--cb-c1)" }} />
-            <stop offset="1" style={{ stopColor: "var(--cb-c4)" }} />
-          </linearGradient>
-        </defs>
-        <g>
-          {TICK_LINES.map((t, i) => (
-            <line key={i} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} stroke="var(--cb-primary)" strokeWidth={2} strokeLinecap="round" style={{ opacity: i <= lit ? 0.85 : 0.16, transition: "opacity .25s" }} />
-          ))}
-        </g>
-        <path d={GAUGE_ARC} fill="none" stroke="var(--cb-well)" strokeWidth={16} strokeLinecap="round" />
-        <motion.path d={GAUGE_ARC} fill="none" stroke={`url(#${id}g)`} strokeWidth={16} strokeLinecap="round" style={{ pathLength: len }} />
-        <motion.circle r={10} cx={kx} cy={ky} fill="var(--cb-surface)" stroke="var(--cb-primary)" strokeWidth={3} />
-        <motion.circle r={4} cx={kx} cy={ky} fill="var(--cb-primary)" />
-      </svg>
-      <div className="absolute inset-x-0 bottom-0 grid justify-items-center gap-0.5">
-        <motion.b className="text-[32px] font-semibold leading-none tracking-[-0.03em]">{txt}</motion.b>
-        <small className="cb-faint text-xs">{label}</small>
-      </div>
     </div>
   );
 }
@@ -906,24 +850,8 @@ export default function CorbelSREDashboard() {
                       </article>
                     </section>
 
-                    {/* Ocean Gauge Card */}
-                    <section className="cb-ocean col-span-12 flex flex-col p-5 lg:col-span-4">
-                      <h2 className="mb-3 text-[15px] font-semibold">Triage progress</h2>
-                      <Gauge score={stats.triaged} label="reviewed" />
-                      <p className="cb-muted mt-4 text-[12.5px] leading-[1.5]">
-                        Percentage of detected incidents that have been approved or declined.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => { setStatusFilter("pending"); setRiskFilter("all"); setView("queue"); }}
-                        className="cb-btn mt-4 self-start bg-white/15 text-white shadow-none backdrop-blur-sm"
-                      >
-                        Review queue
-                      </button>
-                    </section>
-
-                    {/* Top Pending Queue Preview */}
-                    <section className="cb-pane col-span-12 p-5 lg:col-span-8">
+                    {/* Top Pending Queue Preview (full-width after removing gauge) */}
+                    <section className="cb-pane col-span-12 p-5">
                       <div className="mb-3 flex items-center justify-between gap-2">
                         <h2 className="text-[15px] font-semibold">Latest Recommendations</h2>
                         <button type="button" onClick={() => setView("queue")} className="cb-muted text-xs font-semibold hover:underline">
