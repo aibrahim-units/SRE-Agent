@@ -227,10 +227,10 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - name: Checkout source (diff only on push)
+      - name: Checkout source (full history for multi-commit secret scans)
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Gitleaks secret scan (changed commits on push)
         uses: gitleaks/gitleaks-action@v2
