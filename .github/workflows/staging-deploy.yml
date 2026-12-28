@@ -46,6 +46,8 @@ jobs:
       k8s_changed: ${{ steps.filter.outputs.k8s_changed }}
       deploy_needed: ${{ steps.filter.outputs.deploy_needed }}
       migrations_changed: ${{ steps.filter.outputs.migrations_changed }}
+      changed_go_dirs: ${{ steps.filter.outputs.changed_go_dirs }}
+      changed_k8s_files: ${{ steps.filter.outputs.changed_k8s_files }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -73,27 +75,39 @@ jobs:
             echo "k8s_changed=true" >> "$GITHUB_OUTPUT"
             echo "deploy_needed=true" >> "$GITHUB_OUTPUT"
             echo "migrations_changed=false" >> "$GITHUB_OUTPUT"
+            echo "changed_go_dirs=./..." >> "$GITHUB_OUTPUT"
+            echo "changed_k8s_files=k8s/" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          CHANGED="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || git ls-files)"
+          CHANGED="$(git diff --name-only --diff-filter=AMR HEAD~1 HEAD 2>/dev/null || git ls-files)"
 
           GO_CHANGED="false"
           IAC_CHANGED="false"
           K8S_CHANGED="false"
           DEPLOY_NEEDED="false"
           MIGRATIONS_CHANGED="false"
+          CHANGED_GO_DIRS=""
+          CHANGED_K8S_FILES=""
 
           if echo "$CHANGED" | grep -qE '^(cmd/|internal/|go\.mod$|go\.sum$|Dockerfile$)'; then
             GO_CHANGED="true"
             DEPLOY_NEEDED="true"
+            if echo "$CHANGED" | grep -qE '^(go\.mod$|go\.sum$|Dockerfile$)'; then
+              CHANGED_GO_DIRS="./..."
+            else
+              CHANGED_GO_DIRS="$(echo "$CHANGED" | grep -E '\.go$' | xargs -r -n1 dirname | sort -u | sed 's|^|./|' | tr '\n' ' ' | xargs || true)"
+              [ -z "$CHANGED_GO_DIRS" ] && CHANGED_GO_DIRS="./..."
+            fi
           fi
           if echo "$CHANGED" | grep -qE '^(Dockerfile$|k8s/|policies/)'; then
             IAC_CHANGED="true"
           fi
-          if echo "$CHANGED" | grep -E '^k8s/[^/]+\.ya?ml$' | grep -qv 'secret\.example\.yaml$'; then
+          K8S_LIST="$(echo "$CHANGED" | grep -E '^k8s/[^/]+\.ya?ml$' | grep -v 'secret\.example\.yaml$' | tr '\n' ' ' | xargs || true)"
+          if [ -n "$K8S_LIST" ]; then
             K8S_CHANGED="true"
             DEPLOY_NEEDED="true"
+            CHANGED_K8S_FILES="$K8S_LIST"
           fi
           if echo "$CHANGED" | grep -qE '^migrations/'; then
             MIGRATIONS_CHANGED="true"
@@ -104,6 +118,8 @@ jobs:
           echo "k8s_changed=${K8S_CHANGED}" >> "$GITHUB_OUTPUT"
           echo "deploy_needed=${DEPLOY_NEEDED}" >> "$GITHUB_OUTPUT"
           echo "migrations_changed=${MIGRATIONS_CHANGED}" >> "$GITHUB_OUTPUT"
+          echo "changed_go_dirs=${CHANGED_GO_DIRS}" >> "$GITHUB_OUTPUT"
+          echo "changed_k8s_files=${CHANGED_K8S_FILES}" >> "$GITHUB_OUTPUT"
 
   ##############################################################
   # 2. GO CI (VET, RACE TESTS, LINT, GOVULNCHECK)
@@ -135,10 +151,11 @@ jobs:
           fi
           cat go_test.log
 
-      - name: Run golangci-lint
+      - name: Run golangci-lint (changed issues only on push)
         uses: golangci/golangci-lint-action@v10
         with:
           version: latest
+          only-new-issues: ${{ github.event_name == 'push' }}
 
       - name: Run govulncheck (reachable Go CVEs)
         shell: bash
@@ -210,32 +227,37 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - name: Checkout source
+      - name: Checkout source (diff only on push)
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
-      - name: Gitleaks secret scan (blocking)
+      - name: Gitleaks secret scan (changed commits on push)
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: TruffleHog verified secret scan (blocking)
+      - name: TruffleHog verified secret scan (changed commits on push)
         uses: trufflesecurity/trufflehog@main
         with:
+          base: ${{ github.event_name == 'push' && github.event.before || '' }}
+          head: ${{ github.event_name == 'push' && github.sha || '' }}
           extra_args: --only-verified
 
       - name: Set up Go
+        if: needs.changes.outputs.go_changed == 'true'
         uses: actions/setup-go@v5
         with:
           go-version: "1.27"
 
-      - name: gosec Go SAST (blocking)
+      - name: gosec Go SAST (changed packages only)
+        if: needs.changes.outputs.go_changed == 'true'
         uses: securego/gosec@master
         with:
-          args: -exclude=G706 ./...
+          args: -exclude=G706 ${{ needs.changes.outputs.changed_go_dirs || './...' }}
 
       - name: Semgrep SAST (blocking)
+        if: needs.changes.outputs.go_changed == 'true'
         uses: semgrep/semgrep-action@v1
         with:
           config: >-
@@ -244,14 +266,17 @@ jobs:
             p/security-audit
 
       - name: Initialize CodeQL (Go)
+        if: needs.changes.outputs.go_changed == 'true'
         uses: github/codeql-action/init@v3
         with:
           languages: go
 
       - name: Autobuild for CodeQL
+        if: needs.changes.outputs.go_changed == 'true'
         uses: github/codeql-action/autobuild@v3
 
       - name: Perform CodeQL Analysis (blocking)
+        if: needs.changes.outputs.go_changed == 'true'
         uses: github/codeql-action/analyze@v3
         with:
           upload: false
@@ -260,7 +285,7 @@ jobs:
 
       - name: Upload CodeQL SARIF artifact
         id: codeql_upload
-        if: always()
+        if: always() && needs.changes.outputs.go_changed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: codeql-sarif
@@ -323,14 +348,18 @@ jobs:
           dockerfile: Dockerfile
           failure-threshold: warning
 
-      - name: Trivy K8s manifest scan (blocking)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          scan-type: config
-          scan-ref: k8s/
-          skip-dirs: k8s/k3d
-          severity: HIGH,CRITICAL
-          exit-code: "1"
+      - name: Trivy K8s manifest scan (changed files only)
+        if: needs.changes.outputs.k8s_changed == 'true'
+        env:
+          CHANGED_K8S: ${{ needs.changes.outputs.changed_k8s_files }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in $CHANGED_K8S; do
+            echo "Scanning $f with Trivy..."
+            docker run --rm -v "${{ github.workspace }}:/workspace" aquasec/trivy:latest \
+              config --severity HIGH,CRITICAL --exit-code 1 --skip-dirs k8s/k3d "/workspace/${f}"
+          done
 
       - name: Install Kyverno CLI and validate manifests
         shell: bash

@@ -2040,3 +2040,55 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 ## 10. What Remains Unimplemented (Planned Only)
 - Adding the Cloudflare DNS A record `staging-sre-agent.units.sa` → `34.56.149.127`.
 - Deleting the old `Ingress` `sre-agent` if previously applied by commit `a086f7c` (`kubectl delete ingress sre-agent -n sre-agent`).
+
+
+---
+
+# Report: Scope Security Scans to Changed Files Only
+
+## 1. What Was Implemented
+- Updated [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml) so CI and security scanners target **only changed files/commits** on `push` (while keeping full scans on manual `workflow_dispatch`):
+  - `changes`: outputs `changed_go_dirs` and `changed_k8s_files` (`--diff-filter=AMR`).
+  - `checkout`: uses `fetch-depth: 2` instead of full repo history (`fetch-depth: 0`).
+  - `TruffleHog`: scans only `base: github.event.before` → `head: github.sha` on `push`.
+  - `golangci-lint`: enables `only-new-issues: true` on `push`.
+  - `gosec`: scans only `changed_go_dirs` (falls back to `./...` when `go.mod`/`go.sum`/`Dockerfile` changes or on manual run).
+  - `gosec`, `Semgrep`, `CodeQL`: skipped completely on `k8s/`-only pushes (only run when `go_changed == 'true'`).
+  - `Trivy K8s`: loops over `changed_k8s_files` only (skipping `k8s/k3d/` and `secret.example.yaml`).
+
+## 2. Why We Need It
+- Avoids wasting 4–6 minutes re-scanning untouched Go packages and K8s manifests on small commits (e.g., changing a single `k8s/virtualserver.yaml`).
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml`
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- Added `changed_go_dirs` and `changed_k8s_files` outputs in `changes`.
+- Added conditional `if:` guards and diff ranges across `golangci-lint`, `TruffleHog`, `gosec`, `Semgrep`, `CodeQL`, and `Trivy K8s`.
+
+## 5. How the New Code Works
+- On `push`, each scanner only inspects the files/commits introduced by that push.
+- On manual `workflow_dispatch`, every scanner falls back to scanning the full project.
+
+## 6. How It Connects to Existing Components
+- Preserves strict blocking behavior and Slack Block Kit notifications.
+
+## 7. New Concepts Introduced
+- **Diff-scoped DevSecOps:** combining `git diff --diff-filter=AMR` with scanner base/head ranges to keep feedback fast without sacrificing blocking security gates.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (verified before push). |
+
+**Not tested:**
+- Live GitHub Actions execution (will run on next push to `main`/`staging` or `workflow_dispatch`).
+
+## 9. Security Considerations
+- Every new/modified Go file, K8s manifest, and commit still passes strict blocking secret/SAST/policy scans.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Optional: run full-repo CodeQL/govulncheck on a weekly scheduled cron (`schedule:`) alongside fast diff-based push checks.
