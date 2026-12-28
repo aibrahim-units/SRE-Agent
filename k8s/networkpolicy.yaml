@@ -18,7 +18,7 @@ spec:
               kubernetes.io/metadata.name: sre-agent
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ingress-nginx
+              kubernetes.io/metadata.name: nginx-ingress
       ports:
         - protocol: TCP
           port: 8090

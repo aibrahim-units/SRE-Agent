@@ -1935,3 +1935,57 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Re-running `staging-deploy.yml` to confirm `security-code` passes cleanly and `build-deploy` rolls out to `platform-cluster`.
+
+
+---
+
+# Report: Add GKE `nginx-f5` Ingress & Update `NetworkPolicy` Controller Namespace
+
+## 1. What Was Implemented
+- Created [k8s/ingress.yaml](k8s/ingress.yaml) matching the cluster's `nginx-f5` Ingress Controller, `nginx.org/redirect-to-https: "true"`, and `cloudflare-origin-tls-cert` TLS secret for `staging-sre-agent.units.sa`.
+- Updated [k8s/networkpolicy.yaml](k8s/networkpolicy.yaml) ingress namespace selector from `ingress-nginx` to **`nginx-ingress`** (matching the live pod `nginx-ingress/nginx-ingress-controller`).
+- Added `-f k8s/ingress.yaml` to the `kubectl apply` step in [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml).
+
+## 2. Why We Need It
+- Exposes `sre-agent` safely over HTTPS (`34.56.149.127`) so the `Secure: true` CSRF cookie works and external GitHub Actions webhooks can reach `/webhooks/github-actions`.
+- Fixes the `NetworkPolicy` namespace mismatch so traffic from `nginx-ingress` is not blocked.
+
+## 3. Files Created or Modified
+- **Created:** `k8s/ingress.yaml`
+- **Modified:** `k8s/networkpolicy.yaml` (`ingress-nginx` → `nginx-ingress`)
+- **Modified:** `.github/workflows/staging-deploy.yml` (apply `k8s/ingress.yaml`)
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- `k8s/ingress.yaml`: `ingressClassName: nginx-f5`, host `staging-sre-agent.units.sa`, TLS secret `cloudflare-origin-tls-cert`, backend `sre-agent:8090`.
+- `k8s/networkpolicy.yaml`: changed `kubernetes.io/metadata.name` from `ingress-nginx` to `nginx-ingress`.
+- `.github/workflows/staging-deploy.yml`: added `-f k8s/ingress.yaml` to `kubectl apply`.
+
+## 5. How the New Code Works
+- Because `k8s/ingress.yaml` and `k8s/networkpolicy.yaml` changed, pushing to `main` automatically triggers the staging pipeline, runs security scans, and applies the updated manifests to `platform-cluster`.
+
+## 6. How It Connects to Existing Components
+- Mirrors `backend/staging-ingress-f5` conventions (`nginx-f5`, `nginx.org/*`, `cloudflare-origin-tls-cert`).
+- Also noted existing in-cluster services for future wiring: `backend/elasticsearch-0:9200` and `ai/postgres-0:5432`.
+
+## 7. New Concepts Introduced
+- **Cross-namespace TLS secrets:** each namespace hosting an `Ingress` needs its own copy of `cloudflare-origin-tls-cert` (or External Secrets sync).
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Trivy K8s scan (excluding `k8s/k3d`) | `trivy config --severity HIGH,CRITICAL --exit-code 1 --skip-dirs k8s/k3d k8s/` | **Pass** (re-verified below before push). |
+| YAML syntax | `python3` `yaml.safe_load` | **Pass** (re-verified below before push). |
+
+**Not tested:**
+- Live HTTPS access to `https://staging-sre-agent.units.sa` (requires DNS A record → `34.56.149.127` and copying `cloudflare-origin-tls-cert` into `sre-agent`).
+
+## 9. Security Considerations
+- Enforces HTTPS redirect (`nginx.org/redirect-to-https: "true"`), matching `Secure: true` on `sre_csrf`.
+- Recommend setting `UI_USERNAME` and `UI_PASSWORD` in `sre-agent-secrets` before adding the public DNS record.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Copying `cloudflare-origin-tls-cert` into `sre-agent` namespace and creating the Cloudflare DNS record for `staging-sre-agent.units.sa` → `34.56.149.127`.
+- Wiring `ES_URL=http://elasticsearch.backend.svc.cluster.local:9200`, `LLM_*`, `JIRA_*`, `SLACK_*`, and `UI_USERNAME`/`UI_PASSWORD`.
