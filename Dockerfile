@@ -11,6 +11,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ld
 # Stage 2: Minimal distroless runtime (no shell, non-root user)
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=builder /sre-agent /sre-agent
+USER 65532:65532
 
 ENV PORT=8090
 ENV EXECUTE_MODE=dry-run

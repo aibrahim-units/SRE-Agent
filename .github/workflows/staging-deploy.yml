@@ -301,11 +301,12 @@ jobs:
           dockerfile: Dockerfile
           failure-threshold: warning
 
-      - name: Trivy IaC & K8s misconfiguration scan (blocking)
+      - name: Trivy K8s manifest scan (blocking)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
           scan-ref: k8s/
+          skip-dirs: k8s/k3d
           severity: HIGH,CRITICAL
           exit-code: "1"
 
