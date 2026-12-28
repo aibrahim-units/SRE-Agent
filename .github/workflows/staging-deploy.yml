@@ -231,7 +231,6 @@ jobs:
             p/golang
             p/kubernetes
             p/security-audit
-          generateSarif: "1"
 
       - name: Initialize CodeQL (Go)
         uses: github/codeql-action/init@v3

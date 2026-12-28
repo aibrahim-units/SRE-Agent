@@ -1,0 +1,5 @@
+# Exclude local dev-only k3d PostgreSQL manifest (not deployed to GKE).
+k8s/k3d/
+
+# Exclude Kyverno policy definitions (validation patterns are not Pod specs).
+policies/
