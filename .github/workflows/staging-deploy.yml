@@ -212,7 +212,7 @@ jobs:
       - name: TruffleHog verified secret scan (blocking)
         uses: trufflesecurity/trufflehog@main
         with:
-          extra_args: --only-verified --fail
+          extra_args: --only-verified
 
       - name: Set up Go
         uses: actions/setup-go@v5

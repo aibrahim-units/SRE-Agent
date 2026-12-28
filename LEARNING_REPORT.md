@@ -1371,3 +1371,46 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Optional: pin all third-party GitHub Actions to full 40-char commit SHAs for maximum supply-chain hardening.
+
+
+---
+
+# Report: Fix Duplicate `--fail` Flag in TruffleHog Action
+
+## 1. What Was Implemented
+- Removed the duplicate `--fail` flag from `extra_args` in the `TruffleHog verified secret scan` step of [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml).
+
+## 2. Why We Need It
+- GitHub Actions run #1 failed with `trufflehog: error: flag 'fail' cannot be repeated` because `trufflesecurity/trufflehog@main` already passes `--fail` by default.
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml` (`extra_args: --only-verified`)
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- Changed `extra_args: --only-verified --fail` to `extra_args: --only-verified`.
+
+## 5. How the New Code Works
+- TruffleHog now runs with `--only-verified` and still fails the job on any verified secret via the action's built-in `--fail` flag.
+
+## 6. How It Connects to Existing Components
+- Completes the `Secrets & SAST` blocking gate alongside Gitleaks, gosec, Semgrep, and CodeQL.
+
+## 7. New Concepts Introduced
+- Avoiding duplicate CLI flags when GitHub Action wrappers inject default options.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (verified before push). |
+
+**Not tested:**
+- Re-running the GitHub Actions workflow on `staging` after pushing this fix.
+
+## 9. Security Considerations
+- TruffleHog remains strictly blocking on verified secrets.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Re-running the `staging` workflow to verify all gates pass end to end.
