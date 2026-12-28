@@ -1121,3 +1121,65 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 - Mapping GitHub usernames (`actor`) to Slack user IDs (`<@U...>`) for direct DM/mentions.
 - Wiring real EFK/LLM/Jira/Slack/GitHub credentials via GCP Secret Manager or External Secrets Operator.
 - Replacing interim Basic Auth with Google SSO / OIDC + RBAC and enabling `Secure: true` on the `sre_csrf` cookie behind TLS.
+
+
+---
+
+# Report: GitHub-to-Slack User Mapping (`SLACK_USER_MAP`) & Formatting Fix
+
+## 1. What Was Implemented
+- Added `parseSlackUserMap` and `formatSlackActorMention` in [slack.go](slack.go) to translate GitHub usernames (`actor`) into real Slack mentions (`<@U...>`) using the `SLACK_USER_MAP` environment variable.
+- Added `UserMap map[string]string` to both `LogNotifier` and `SlackWebhookNotifier`.
+- Cleaned up the extra leading space in `LogNotifier.NotifyTicketCreated` when `JIRA_OWNER_SLACK_MENTION` is empty.
+- Wired `SLACK_USER_MAP` into startup initialization in [main.go](main.go).
+- Added `TestParseSlackUserMapAndMention` in [integrations_test.go](integrations_test.go).
+
+## 2. Why We Need It
+- Previously, GitHub Actions failure alerts printed plain `@actor` text in Slack, which does not notify the developer.
+- Mapping GitHub usernames to Slack user IDs (`github_user=U012AB3CD`) enables real Slack pings while safely falling back to `@actor` (or `<!here>`) when unmapped.
+
+## 3. Files Created or Modified
+- **Modified:** `slack.go` (added parser, mention formatter, `UserMap` field, trimmed `LogNotifier` prefix).
+- **Modified:** `main.go` (reads `SLACK_USER_MAP` and passes it to the active notifier, logging mapping count).
+- **Modified:** `integrations_test.go` (added `TestParseSlackUserMapAndMention`).
+- **Updated:** `LEARNING_REPORT.md` (this report).
+
+## 4. Exact Code Changes
+- `parseSlackUserMap`: splits comma-separated `user=id` pairs, lowercases keys, strips whitespace and optional `<@`/`>` wrappers, and skips malformed entries.
+- `formatSlackActorMention`: returns `<@ID>` on match, `@actor` when unmapped, and `<!here>` if `actor` is empty.
+- `LogNotifier.NotifyTicketCreated`: omits leading space when `ownerMention` is blank.
+
+## 5. How the New Code Works
+- At startup, `main.go` parses `SLACK_USER_MAP` once and attaches it to `LogNotifier` or `SlackWebhookNotifier`.
+- When `/webhooks/github-actions` handles a failed CI event, `NotifyPipelineFailure` formats the actor mention before building the Slack message.
+
+## 6. How It Connects to Existing Components
+- Works identically with both `LogNotifier` (local/mock) and `SlackWebhookNotifier` (live Slack webhook).
+- Preserves existing JSON schema matching `.github/workflows/ci.yml` (`repo`, `workflow`, `actor`, `status`, `run_url`, `logs`).
+
+## 7. New Go Concepts Introduced
+- **Nil-safe map reads:** reading from a `nil` map in Go safely returns the zero value (`"", false`), so `UserMap` never panics even if omitted in tests or callers.
+- **Case-insensitive normalization:** lowercasing keys during parse and lookup avoids mismatches between GitHub login casing and env config.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Static analysis | `go vet ./...` | **Pass** (0 issues). |
+| Unit tests | `go test -v ./...` | **Pass (20/20, `0.039s`)**, including `TestParseSlackUserMapAndMention` and `TestSlackWebhookNotifier`. |
+
+**Previous live k3d E2E check (recorded for completeness):**
+- Prior to adding `SLACK_USER_MAP`, all 10 live HTTP checks passed against `axon-cluster` (`/healthz`, `/`, CSRF `403`, `ticket` mode `409`, `/jira` `303`, HMAC webhook `202`, `POST /mode` `sre` `303`, `/approve` dry-run `303`, `/reject` `303`, `POST /mode` `ticket` `303`), with 9 rows persisted in `audit_events`.
+
+**Not tested:**
+- Live delivery to the user's real Slack Incoming Webhook URL (deliberately skipped per user instruction).
+
+## 9. Security Considerations
+- No real Slack webhook URLs, user tokens, or GitHub secrets were committed or sent.
+- Malformed `SLACK_USER_MAP` entries are ignored safely without crashing startup.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Wiring the user's real `SLACK_WEBHOOK_URL`, `JIRA_OWNER_SLACK_MENTION`, and `SLACK_USER_MAP` into Kubernetes Secrets when ready.
+- Configuring GitHub repo secrets (`SRE_AGENT_WEBHOOK_URL`, `GITHUB_WEBHOOK_SECRET`).
+- Replacing interim Basic Auth with Google SSO / OIDC + RBAC and enabling `Secure: true` on the `sre_csrf` cookie behind TLS.

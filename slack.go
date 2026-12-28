@@ -26,24 +26,64 @@ type Notifier interface {
 	NotifyPipelineFailure(ev PipelineEvent, draft RecommendationDraft) error
 }
 
+// parseSlackUserMap parses comma-separated "github_user=SLACK_USER_ID" pairs.
+// Keys are normalized to lowercase so lookups are case-insensitive.
+func parseSlackUserMap(raw string) map[string]string {
+	out := make(map[string]string)
+	for _, entry := range strings.Split(raw, ",") {
+		kv := strings.SplitN(strings.TrimSpace(entry), "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		ghUser := strings.ToLower(strings.TrimSpace(kv[0]))
+		slackID := strings.TrimSpace(kv[1])
+		slackID = strings.TrimPrefix(slackID, "<@")
+		slackID = strings.TrimSuffix(slackID, ">")
+		if ghUser != "" && slackID != "" {
+			out[ghUser] = slackID
+		}
+	}
+	return out
+}
+
+// formatSlackActorMention returns "<@U...>" when mapped, else "@actor" (or "<!here>").
+func formatSlackActorMention(actor string, userMap map[string]string) string {
+	trimmed := strings.TrimSpace(actor)
+	if trimmed == "" {
+		return "<!here>"
+	}
+	if id, ok := userMap[strings.ToLower(trimmed)]; ok && id != "" {
+		return fmt.Sprintf("<@%s>", id)
+	}
+	return "@" + trimmed
+}
+
 // LogNotifier writes Slack-style alerts to stdout for safe local development.
-type LogNotifier struct{}
+type LogNotifier struct {
+	UserMap map[string]string
+}
 
 func (n LogNotifier) NotifyTicketCreated(rec Recommendation, ticket JiraTicket, ownerMention string) error {
-	log.Printf("[MOCK SLACK] %s Jira ticket %s created (%s) for %s/%s — please assign to the right full-stack developer.",
-		ownerMention, ticket.Key, ticket.URL, rec.Namespace, rec.Pod)
+	prefix := ""
+	if target := strings.TrimSpace(ownerMention); target != "" {
+		prefix = target + " "
+	}
+	log.Printf("[MOCK SLACK] %sJira ticket %s created (%s) for %s/%s — please assign to the right full-stack developer.",
+		prefix, ticket.Key, ticket.URL, rec.Namespace, rec.Pod)
 	return nil
 }
 
 func (n LogNotifier) NotifyPipelineFailure(ev PipelineEvent, draft RecommendationDraft) error {
-	log.Printf("[MOCK SLACK] @%s pipeline %s in %s failed (%s). Fix: %s | Run: %s",
-		ev.Actor, ev.Workflow, ev.Repo, ev.Status, draft.Suggestion, ev.RunURL)
+	mention := formatSlackActorMention(ev.Actor, n.UserMap)
+	log.Printf("[MOCK SLACK] %s pipeline %s in %s failed (%s). Fix: %s | Run: %s",
+		mention, ev.Workflow, ev.Repo, ev.Status, draft.Suggestion, ev.RunURL)
 	return nil
 }
 
 // SlackWebhookNotifier sends formatted messages to a Slack Incoming Webhook URL.
 type SlackWebhookNotifier struct {
 	WebhookURL string
+	UserMap    map[string]string
 	Client     *http.Client
 }
 
@@ -95,9 +135,10 @@ func (s *SlackWebhookNotifier) NotifyTicketCreated(rec Recommendation, ticket Ji
 }
 
 func (s *SlackWebhookNotifier) NotifyPipelineFailure(ev PipelineEvent, draft RecommendationDraft) error {
+	mention := formatSlackActorMention(ev.Actor, s.UserMap)
 	msg := fmt.Sprintf(
-		"<!here> *GitHub Actions pipeline failed* (triggered by *@%s*)\n• *Repo:* `%s`\n• *Workflow:* `%s`\n• *Run:* <%s|View Run>\n• *Likely Cause:* %s\n• *How to Fix:* %s",
-		ev.Actor, ev.Repo, ev.Workflow, ev.RunURL, truncate(ev.Logs, 240), draft.Suggestion,
+		"<!here> *GitHub Actions pipeline failed* (triggered by *%s*)\n• *Repo:* `%s`\n• *Workflow:* `%s`\n• *Run:* <%s|View Run>\n• *Likely Cause:* %s\n• *How to Fix:* %s",
+		mention, ev.Repo, ev.Workflow, ev.RunURL, truncate(ev.Logs, 240), draft.Suggestion,
 	)
 	return s.post(msg)
 }

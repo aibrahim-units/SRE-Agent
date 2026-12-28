@@ -99,3 +99,22 @@ func TestVerifyGitHubSignature(t *testing.T) {
 		t.Fatalf("expected signature check to skip when secret is empty")
 	}
 }
+
+func TestParseSlackUserMapAndMention(t *testing.T) {
+	m := parseSlackUserMap(" Alice=U012AB3CD , badentry, bob=<@U045EF6GH>, =missing ")
+	if len(m) != 2 {
+		t.Fatalf("expected 2 valid mappings, got %d (%v)", len(m), m)
+	}
+	if got := formatSlackActorMention("alice", m); got != "<@U012AB3CD>" {
+		t.Fatalf("expected <@U012AB3CD>, got %q", got)
+	}
+	if got := formatSlackActorMention("Bob", m); got != "<@U045EF6GH>" {
+		t.Fatalf("expected <@U045EF6GH>, got %q", got)
+	}
+	if got := formatSlackActorMention("charlie", m); got != "@charlie" {
+		t.Fatalf("expected fallback @charlie, got %q", got)
+	}
+	if got := formatSlackActorMention("", m); got != "<!here>" {
+		t.Fatalf("expected <!here> for empty actor, got %q", got)
+	}
+}
