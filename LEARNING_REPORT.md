@@ -2366,3 +2366,61 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Wiring real GKE backend services (`elasticsearch.backend.svc.cluster.local:9200`, `ai/postgres-0:5432`, LLM, Slack, Jira, `UI_USERNAME`/`UI_PASSWORD`).
+
+
+---
+
+# Update: Dashboard Accessibility & Touch Polish
+
+## 1. Objective
+Apply WCAG 2.2 AA accessibility, keyboard navigation, touch safety, overlay scroll containment, and destructive-action confirmation fixes to the Corbel-styled SRE Agent React dashboard, and verify the rebuilt container inside `k3d` (`axon-cluster`).
+
+## 2. Files Changed
+- `web/src/components/ui/corbel-sre-dashboard.tsx`:
+  - Added `touch-action: manipulation`, `:active` press scale (`0.96`), forced-colors `border: 1px solid transparent`, and crisp `:focus-visible` outlines.
+  - Gated hover styles behind `@media (hover: hover)` for `.cb-btn`, `.cb-dock-btn`, and `.cb-row`.
+  - Added `.cb-sheet-scroll { overscroll-behavior: contain; }` and focus save/restore + initial close-button focus in `Sheet`.
+  - Added `ArrowLeft` / `ArrowRight` / `Home` / `End` keyboard navigation and roving `tabIndex` to `Segmented`.
+  - Added `tabIndex={0}`, `role="button"`, `aria-label`, `Enter`/`Space` handlers, and `translate="no"` on clickable table rows and namespace/pod labels.
+  - Added `sr-only` labels, `aria-label`, `autoComplete="off"`, `spellCheck={false}`, `text-base sm:text-[13px]` (iOS zoom guard), and typographic ellipsis (`…`) to Queue and Logs search inputs.
+  - Added two-step inline confirmation (`Reject` → `Confirm Reject` / `Cancel`) inside the Incident side-sheet footer.
+
+## 3. Architecture Summary
+No backend, API, or manifest changes — pure UI/UX hardening bundled into the existing 3-stage distroless container image (`node:20-alpine` → `golang:1.27-alpine` → `gcr.io/distroless/static-debian12:nonroot`).
+
+## 4. Key Tradeoffs
+- Inline two-step confirmation for `Reject` avoids browser-blocking `window.confirm()` dialogs while preventing accidental clicks inside the drawer.
+- Hover gating via `@media (hover: hover)` prevents latched hover highlights on touch devices in Tailwind v3.
+
+## 5. Configuration & Secrets
+No secrets or environment variables changed.
+
+## 6. Integration Notes
+- Builds cleanly with existing `npm run build` stage inside `Dockerfile`.
+- Deployed and verified inside local `k3d` (`axon-cluster`, namespace `sre-agent`).
+
+## 7. New Concepts Introduced
+- **Roving `tabIndex` tablist:** standard ARIA keyboard pattern for segmented filters (`ArrowLeft`/`ArrowRight`/`Home`/`End`).
+- **Focus restoration in drawers:** captures `document.activeElement` before opening `Sheet` and returns focus on close/Escape.
+- **`overscroll-behavior: contain`:** prevents background page scroll chaining when scrolling inside side sheets.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| 3-stage Docker build + `k3d` import | `docker build -t sre-agent:dev .` + `k3d image import sre-agent:dev -c axon-cluster` | **Pass** (`npm run build` `8.0s`, image built `9.8s`, context `66.03kB`). |
+| Rollout in `k3d` | `kubectl -n sre-agent rollout restart deploy/sre-agent` + `rollout status` | **Pass** (`sre-agent-5fff6698bd-g9lm9` `1/1 Running`). |
+| `GET /healthz` (in-cluster) | `busybox:1.36` `wget -qO- http://sre-agent:8090/healthz` | **Pass** (`ok`). |
+| `GET /api/session` (in-cluster) | `busybox:1.36` `wget -qO- http://sre-agent:8090/api/session` | **Pass** (`executor: dry-run`, `mode: ticket`). |
+| `GET /` (in-cluster) | `busybox:1.36` `wget -qO- http://sre-agent:8090/` | **Pass** (served Vite HTML; full stdout verified in task log). |
+
+**Not tested:**
+- Live browser keyboard/screen-reader walkthrough and GKE staging deployment (will run on push to `main`).
+
+## 9. Security Considerations
+- No new dependencies added; image remains non-root distroless (`USER 65532:65532`).
+- Existing CSRF (`sre_csrf`) and HMAC webhook checks untouched.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Wiring real GKE backend services (`elasticsearch.backend.svc.cluster.local:9200`, `ai/postgres-0:5432`, LLM, Slack, Jira, `UI_USERNAME`/`UI_PASSWORD`).

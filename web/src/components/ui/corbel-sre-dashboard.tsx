@@ -183,17 +183,19 @@ const CORBEL_STYLE = `
 .cb-float{background:var(--cb-float);box-shadow:var(--cb-shadow-pop),inset 0 0 0 1px var(--cb-line)}
 .cb-well{background:var(--cb-well)}
 .cb-muted{color:var(--cb-muted)}.cb-faint{color:var(--cb-faint)}
-.cb-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:38px;padding:0 16px;border-radius:999px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);font-weight:600;font-size:13px;white-space:nowrap;transition:background-color .2s,color .2s,opacity .2s}
-.cb-btn:hover:not(:disabled){background:var(--cb-glass-3)}
+.cb-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:38px;padding:0 16px;border-radius:999px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);border:1px solid transparent;font-weight:600;font-size:13px;white-space:nowrap;touch-action:manipulation;transition:background-color .2s,color .2s,opacity .2s,transform .15s ease-out}
+.cb-btn:active:not(:disabled){transform:scale(0.96)}
+@media (hover:hover){.cb-btn:hover:not(:disabled){background:var(--cb-glass-3)}}
 .cb-btn:disabled{opacity:.48;cursor:not-allowed}
 .cb-btn-ink{background:var(--cb-pill);color:var(--cb-on-pill);box-shadow:none}
-.cb-btn-ink:hover:not(:disabled){opacity:.88}
+@media (hover:hover){.cb-btn-ink:hover:not(:disabled){opacity:.88}}
 .cb-btn-up{background:#15803d;color:#fff;box-shadow:none}
-.cb-btn-up:hover:not(:disabled){background:#166534}
+@media (hover:hover){.cb-btn-up:hover:not(:disabled){background:#166534}}
 .cb-btn-down{background:#b91c1c;color:#fff;box-shadow:none}
-.cb-btn-down:hover:not(:disabled){background:#991b1b}
+@media (hover:hover){.cb-btn-down:hover:not(:disabled){background:#991b1b}}
 .cb-btn-info{background:#1d4ed8;color:#fff;box-shadow:none}
-.cb-btn-info:hover:not(:disabled){background:#1e40af}
+@media (hover:hover){.cb-btn-info:hover:not(:disabled){background:#1e40af}}
+.cb-btn:focus-visible,.cb-dock-btn:focus-visible,.cb-row:focus-visible,.cb [role="tab"]:focus-visible{outline:2px solid var(--cb-text);outline-offset:2px}
 .cb-input{width:100%;height:38px;padding:0 14px;border:0;border-radius:999px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);color:var(--cb-text);font:inherit;font-size:13px}
 .cb-input::placeholder{color:var(--cb-faint)}
 .cb-input:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--cb-text)}
@@ -219,14 +221,16 @@ const CORBEL_STYLE = `
 @keyframes cb-drift-c{to{transform:translate3d(-6vmax,7vmax,0) scale(.92)}}
 .cb-ping::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:1.5px solid currentColor;opacity:0;animation:cb-ping 2.2s cubic-bezier(.2,.6,.3,1) infinite}
 @keyframes cb-ping{0%{transform:scale(.4);opacity:.9}80%,100%{transform:scale(1.5);opacity:0}}
-.cb-dock-btn{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;opacity:.74;transition:opacity .2s,background-color .2s}
-.cb-dock-btn:hover,.cb-dock-btn[aria-current="page"]{opacity:1;background:rgba(255,255,255,.14)}
+.cb-dock-btn{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;opacity:.74;touch-action:manipulation;transition:opacity .2s,background-color .2s}
+.cb-dock-btn[aria-current="page"]{opacity:1;background:rgba(255,255,255,.14)}
+@media (hover:hover){.cb-dock-btn:hover{opacity:1;background:rgba(255,255,255,.14)}}
 .cb-dock-btn[aria-current="page"]::after{content:'';position:absolute;right:3px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--cb-mint)}
 .cb[data-palette="mono"]:not([data-theme="dark"]) .cb-dock-btn[aria-current="page"]::after{background:#fff}
 @media (max-width:1023.98px){.cb-dock-btn[aria-current="page"]::after{right:auto;left:50%;top:auto;bottom:3px;margin:0 0 0 -2.5px}}
 .cb-row{transition:background-color .15s}
-.cb-row:hover{background:var(--cb-surface-2)}
+@media (hover:hover){.cb-row:hover{background:var(--cb-surface-2)}}
 .cb-scroll{scrollbar-width:thin;scrollbar-color:var(--cb-line-2) transparent}
+.cb-sheet-scroll{overscroll-behavior:contain}
 @media (prefers-reduced-motion:reduce){.cb-mesh i,.cb-ping::after{animation:none}}
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
 `;
@@ -253,8 +257,21 @@ function Segmented<T extends string>({ items, value, onChange, label, counts }: 
   items: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label: string; counts?: Partial<Record<T, number>>;
 }) {
   const i = Math.max(0, items.findIndex((x) => x.id === value));
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    let next = -1;
+    if (e.key === "ArrowRight") next = (i + 1) % items.length;
+    else if (e.key === "ArrowLeft") next = (i - 1 + items.length) % items.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = items.length - 1;
+    if (next >= 0) {
+      e.preventDefault();
+      onChange(items[next].id);
+      tabRefs.current[next]?.focus();
+    }
+  };
   return (
-    <div role="tablist" aria-label={label} className="cb-well relative inline-grid auto-cols-fr grid-flow-col rounded-full p-[3px]">
+    <div role="tablist" aria-label={label} onKeyDown={onKeyDown} className="cb-well relative inline-grid auto-cols-fr grid-flow-col rounded-full p-[3px]">
       <span className="pointer-events-none absolute inset-y-[3px] left-[3px]" style={{ width: `calc((100% - 6px) / ${items.length})` }} aria-hidden="true">
         <motion.span
           className="block h-full rounded-full bg-[var(--cb-glass-3)] shadow-[0_2px_8px_rgba(20,40,56,.1)]"
@@ -263,17 +280,19 @@ function Segmented<T extends string>({ items, value, onChange, label, counts }: 
           transition={{ duration: 0.45, ease: EXPO }}
         />
       </span>
-      {items.map((it) => {
+      {items.map((it, idx) => {
         const on = it.id === value;
         const n = counts?.[it.id];
         return (
           <button
             key={it.id}
+            ref={(el) => { tabRefs.current[idx] = el; }}
             type="button"
             role="tab"
+            tabIndex={on ? 0 : -1}
             aria-selected={on}
             onClick={() => onChange(it.id)}
-            className={`relative z-[1] inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[12.5px] font-semibold transition-colors ${on ? "" : "cb-muted hover:text-[var(--cb-text)]"}`}
+            className={`relative z-[1] inline-flex h-8 touch-manipulation items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[12.5px] font-semibold transition-colors ${on ? "" : "cb-muted hover:text-[var(--cb-text)]"}`}
           >
             {it.label}
             {n !== undefined && (
@@ -411,11 +430,18 @@ function NamespaceDonut({ items }: { items: Recommendation[] }) {
 }
 
 function Sheet({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode }) {
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) return;
+    prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeBtnRef.current?.focus();
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      prevFocusRef.current?.focus();
+    };
   }, [open, onClose]);
   return (
     <AnimatePresence>
@@ -432,12 +458,12 @@ function Sheet({ open, onClose, title, children, footer }: { open: boolean; onCl
             transition={{ duration: 0.45, ease: EXPO }}
           >
             <div className="flex items-center gap-2.5 border-b border-[var(--cb-line)] px-6 py-5">
-              <h2 className="truncate text-[20px] font-bold tracking-[-0.02em]">{title}</h2>
-              <button type="button" onClick={onClose} aria-label="Close" className="cb-muted ml-auto grid h-9 w-9 place-items-center rounded-full hover:bg-[var(--cb-well)]">
+              <h2 className="truncate text-[20px] font-bold tracking-[-0.02em]" translate="no">{title}</h2>
+              <button ref={closeBtnRef} type="button" onClick={onClose} aria-label="Close" className="cb-muted ml-auto grid h-9 w-9 touch-manipulation place-items-center rounded-full hover:bg-[var(--cb-well)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--cb-text)]">
                 <X size={18} />
               </button>
             </div>
-            <div className="cb-scroll grid flex-1 content-start gap-5 overflow-y-auto p-6">{children}</div>
+            <div className="cb-scroll cb-sheet-scroll grid flex-1 content-start gap-5 overflow-y-auto p-6">{children}</div>
             {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--cb-line)] px-6 py-4">{footer}</div>}
           </motion.div>
         </div>
@@ -466,6 +492,7 @@ export default function CorbelSREDashboard() {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [confirmReject, setConfirmReject] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<{ id: number; kind: "ok" | "err"; text: string }[]>([]);
 
@@ -804,8 +831,16 @@ export default function CorbelSREDashboard() {
                           </thead>
                           <tbody>
                             {items.slice(0, 6).map((rec) => (
-                              <tr key={rec.id} onClick={() => setSelectedId(rec.id)} className="cb-row cursor-pointer border-b border-[var(--cb-line)] last:border-b-0">
-                                <td className="py-3 pr-3 font-mono text-xs">
+                              <tr
+                                key={rec.id}
+                                tabIndex={0}
+                                role="button"
+                                aria-label={`Inspect ${rec.namespace} ${rec.pod}`}
+                                onClick={() => { setConfirmReject(false); setSelectedId(rec.id); }}
+                                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setConfirmReject(false); setSelectedId(rec.id); } }}
+                                className="cb-row cursor-pointer border-b border-[var(--cb-line)] last:border-b-0"
+                              >
+                                <td className="py-3 pr-3 font-mono text-xs" translate="no">
                                   <b className="block font-sans text-[13px] font-semibold">{rec.namespace}</b>
                                   <span className="cb-faint">{rec.pod}</span>
                                 </td>
@@ -873,8 +908,9 @@ export default function CorbelSREDashboard() {
                           </button>
                         ))}
                         <label className="relative w-56 max-sm:w-full">
-                          <Search size={15} className="cb-faint pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input className="cb-input pl-9" placeholder="Search pod, issue..." value={query} onChange={(e) => setQuery(e.target.value)} />
+                          <span className="sr-only">Search recommendations</span>
+                          <Search size={15} aria-hidden="true" className="cb-faint pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input className="cb-input pl-9 text-base sm:text-[13px]" aria-label="Search recommendations" autoComplete="off" spellCheck={false} placeholder="Search pod, issue…" value={query} onChange={(e) => setQuery(e.target.value)} />
                         </label>
                       </div>
                     </div>
@@ -893,8 +929,16 @@ export default function CorbelSREDashboard() {
                           </thead>
                           <tbody>
                             {filteredItems.map((rec) => (
-                              <tr key={rec.id} onClick={() => setSelectedId(rec.id)} className="cb-row cursor-pointer border-b border-[var(--cb-line)] last:border-b-0">
-                                <td className="py-3.5 pl-5 pr-3">
+                              <tr
+                                key={rec.id}
+                                tabIndex={0}
+                                role="button"
+                                aria-label={`Inspect ${rec.namespace} ${rec.pod}`}
+                                onClick={() => { setConfirmReject(false); setSelectedId(rec.id); }}
+                                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setConfirmReject(false); setSelectedId(rec.id); } }}
+                                className="cb-row cursor-pointer border-b border-[var(--cb-line)] last:border-b-0"
+                              >
+                                <td className="py-3.5 pl-5 pr-3" translate="no">
                                   <b className="block font-semibold">{rec.namespace}</b>
                                   <small className="cb-faint font-mono text-xs">{rec.pod}</small>
                                 </td>
@@ -915,8 +959,9 @@ export default function CorbelSREDashboard() {
                 ) : view === "logs" ? (
                   <div className="grid gap-4">
                     <label className="relative max-w-sm">
-                      <Search size={15} className="cb-faint pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input className="cb-input pl-9" placeholder="Filter logs..." value={query} onChange={(e) => setQuery(e.target.value)} />
+                      <span className="sr-only">Filter logs</span>
+                      <Search size={15} aria-hidden="true" className="cb-faint pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input className="cb-input pl-9 text-base sm:text-[13px]" aria-label="Filter logs" autoComplete="off" spellCheck={false} placeholder="Filter logs…" value={query} onChange={(e) => setQuery(e.target.value)} />
                     </label>
                     <div className="cb-pane divide-y divide-[var(--cb-line)] overflow-hidden">
                       {filteredLogs.map((l) => (
@@ -1018,39 +1063,54 @@ export default function CorbelSREDashboard() {
         {/* Incident Side-Sheet Drawer */}
         <Sheet
           open={!!selected}
-          onClose={() => setSelectedId(null)}
+          onClose={() => { setConfirmReject(false); setSelectedId(null); }}
           title={selected ? `${selected.namespace} / ${selected.pod}` : "Incident"}
           footer={
             selected && selected.status === "pending" ? (
-              <>
-                <button
-                  type="button"
-                  className="cb-btn cb-btn-up"
-                  disabled={isTicketMode || busyKey === `${selected.id}:approve`}
-                  title={isTicketMode ? "Switch to SRE Mode to execute approved fixes" : "Approve and execute"}
-                  onClick={() => void postAction(`/recommendations/${selected.id}/approve`, {}, `${selected.id}:approve`, `Approved ${selected.id}`)}
-                >
-                  <CheckCircle2 size={15} /> Approve
-                </button>
-                <button
-                  type="button"
-                  className="cb-btn cb-btn-down"
-                  disabled={busyKey === `${selected.id}:reject`}
-                  onClick={() => void postAction(`/recommendations/${selected.id}/reject`, {}, `${selected.id}:reject`, `Rejected ${selected.id}`)}
-                >
-                  <XCircle size={15} /> Reject
-                </button>
-                <button
-                  type="button"
-                  className="cb-btn cb-btn-info"
-                  disabled={busyKey === `${selected.id}:jira`}
-                  onClick={() => void postAction(`/recommendations/${selected.id}/jira`, {}, `${selected.id}:jira`, `Created Jira ticket for ${selected.id}`)}
-                >
-                  <Ticket size={15} /> Create Jira Ticket
-                </button>
-              </>
+              confirmReject ? (
+                <>
+                  <span className="cb-muted mr-auto text-xs font-semibold">Reject this fix?</span>
+                  <button type="button" className="cb-btn" onClick={() => setConfirmReject(false)}>Cancel</button>
+                  <button
+                    type="button"
+                    className="cb-btn cb-btn-down"
+                    disabled={busyKey === `${selected.id}:reject`}
+                    onClick={() => { setConfirmReject(false); void postAction(`/recommendations/${selected.id}/reject`, {}, `${selected.id}:reject`, `Rejected ${selected.id}`); }}
+                  >
+                    <XCircle size={15} /> Confirm Reject
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="cb-btn cb-btn-up"
+                    disabled={isTicketMode || busyKey === `${selected.id}:approve`}
+                    title={isTicketMode ? "Switch to SRE Mode to execute approved fixes" : "Approve and execute"}
+                    onClick={() => void postAction(`/recommendations/${selected.id}/approve`, {}, `${selected.id}:approve`, `Approved ${selected.id}`)}
+                  >
+                    <CheckCircle2 size={15} /> Approve
+                  </button>
+                  <button
+                    type="button"
+                    className="cb-btn cb-btn-down"
+                    disabled={busyKey === `${selected.id}:reject`}
+                    onClick={() => setConfirmReject(true)}
+                  >
+                    <XCircle size={15} /> Reject
+                  </button>
+                  <button
+                    type="button"
+                    className="cb-btn cb-btn-info"
+                    disabled={busyKey === `${selected.id}:jira`}
+                    onClick={() => void postAction(`/recommendations/${selected.id}/jira`, {}, `${selected.id}:jira`, `Created Jira ticket for ${selected.id}`)}
+                  >
+                    <Ticket size={15} /> Create Jira Ticket
+                  </button>
+                </>
+              )
             ) : (
-              <button type="button" className="cb-btn cb-btn-ink" onClick={() => setSelectedId(null)}>Done</button>
+              <button type="button" className="cb-btn cb-btn-ink" onClick={() => { setConfirmReject(false); setSelectedId(null); }}>Done</button>
             )
           }
         >
