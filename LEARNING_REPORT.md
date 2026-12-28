@@ -1466,3 +1466,47 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Re-running the `staging` workflow on GitHub Actions to confirm all gates pass and deploy to staging GKE.
+
+
+---
+
+# Report: Upgrade `golangci-lint-action` to `v10` for Go 1.27
+
+## 1. What Was Implemented
+- Upgraded `golangci/golangci-lint-action@v6` to `golangci/golangci-lint-action@v10` in [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml).
+
+## 2. Why We Need It
+- `golangci-lint-action@v6` installed `golangci-lint v1.64.8` (built with Go 1.24), which failed with: `the Go language version (go1.24) used to build golangci-lint is lower than the targeted Go version (1.27)`.
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml`
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- Replaced `uses: golangci/golangci-lint-action@v6` with `uses: golangci/golangci-lint-action@v10`.
+
+## 5. How the New Code Works
+- `v10` fetches a `golangci-lint` v2.x binary built with a Go toolchain compatible with `go 1.27`.
+
+## 6. How It Connects to Existing Components
+- Runs inside the `ci-go` job right after `go vet ./...` and `go test -race -v ./...`.
+
+## 7. New Concepts Introduced
+- Matching linter build toolchain version with the project's `go.mod` version.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Local race tests | `go test -race ./...` | **Pass (8/8 packages).** |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (verified before push). |
+
+**Not tested:**
+- Re-running `ci-go` on GitHub Actions after pushing this fix.
+
+## 9. Security Considerations
+- Keeps lint and static analysis strictly blocking in CI.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Inspecting and fixing the remaining failure inside the `Secrets & SAST` job once its log lines are shared.
