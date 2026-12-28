@@ -1325,3 +1325,49 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 - Configuring `GCP_SA_KEY` and `SLACK_WEBHOOK_URL` in `unitstech/SRE-Agent` repository secrets and testing a push to the `staging` branch.
 - Adding optional OWASP ZAP baseline DAST scan once staging Ingress/URL is live.
 - Optionally migrating from `GCP_SA_KEY` JSON to GitHub Workload Identity Federation (WIF).
+
+
+---
+
+# Report: Fix `trivy-action` Tag & Clarify Dockerfile/K8s/Policy Job
+
+## 1. What Was Implemented
+- Updated both references of `aquasecurity/trivy-action@0.28.0` to `aquasecurity/trivy-action@v0.36.0` in [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml).
+- Renamed the `security-iac` job display name from `IaC Scan` to `Dockerfile, K8s & Policy Scan (Hadolint, Trivy, Kyverno)` (and updated its Slack failure header) to accurately reflect that it scans `Dockerfile`, `k8s/` manifests, and `policies/kyverno-sre-agent.yaml` (no Terraform required).
+
+## 2. Why We Need It
+- GitHub Actions run #1 failed during job setup with: `Error: Unable to resolve action aquasecurity/trivy-action@0.28.0, unable to find version 0.28.0`.
+- Following Aqua Security's March 2026 tag migration, `aquasecurity/trivy-action` releases use a `v` prefix (e.g., `v0.36.0`).
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml`
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- Replaced `aquasecurity/trivy-action@0.28.0` with `aquasecurity/trivy-action@v0.36.0` (both `security-iac` and `build-deploy`).
+- Renamed job display label and Slack alert text from `IaC` to `Dockerfile, K8s & Policy`.
+
+## 5. How the New Code Works
+- GitHub Actions now resolves the official `v0.36.0` release tag for Trivy config and container image scans.
+
+## 6. How It Connects to Existing Components
+- Scans existing `Dockerfile`, `k8s/`, and `policies/kyverno-sre-agent.yaml`.
+
+## 7. New Concepts Introduced
+- **Action tag migration (`0.28.0` → `v0.36.0`):** third-party GitHub Action releases can change tag conventions after security incidents; pinning to current verified tags (or full commit SHAs) keeps pipelines secure and resolvable.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (re-verified below before push). |
+
+**Not tested:**
+- Re-running GitHub Actions after push (will execute automatically when triggered on `staging`).
+
+## 9. Security Considerations
+- Upgrades Trivy action past the unpatched pre-March-2026 tags.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Optional: pin all third-party GitHub Actions to full 40-char commit SHAs for maximum supply-chain hardening.
