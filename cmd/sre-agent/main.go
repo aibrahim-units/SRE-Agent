@@ -229,7 +229,7 @@ func main() {
 				rel := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(r.URL.Path, "/")), "/")
 				if rel != "" && rel != "." && !strings.HasPrefix(rel, "api/") && fs.ValidPath(rel) {
 					if fi, cErr := fs.Stat(distFS, rel); cErr == nil && !fi.IsDir() {
-						http.ServeFileFS(w, r, distFS, rel)
+						http.FileServerFS(distFS).ServeHTTP(w, r)
 						return
 					}
 				}
