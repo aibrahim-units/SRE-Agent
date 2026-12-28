@@ -259,12 +259,19 @@ const CORBEL_STYLE = `
 @keyframes cb-drift-c{to{transform:translate3d(-6vmax,7vmax,0) scale(.92)}}
 .cb-ping::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:1.5px solid currentColor;opacity:0;animation:cb-ping 2.2s cubic-bezier(.2,.6,.3,1) infinite}
 @keyframes cb-ping{0%{transform:scale(.4);opacity:.9}80%,100%{transform:scale(1.5);opacity:0}}
-.cb-dock-btn{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;opacity:.74;touch-action:manipulation;transition:opacity .2s,background-color .2s}
-.cb-dock-btn[aria-current="page"]{opacity:1;background:rgba(255,255,255,.14)}
-@media (hover:hover){.cb-dock-btn:hover{opacity:1;background:rgba(255,255,255,.14)}}
-.cb-dock-btn[aria-current="page"]::after{content:'';position:absolute;right:3px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--cb-mint)}
-.cb[data-palette="mono"]:not([data-theme="dark"]) .cb-dock-btn[aria-current="page"]::after{background:#fff}
-@media (max-width:1023.98px){.cb-dock-btn[aria-current="page"]::after{right:auto;left:50%;top:auto;bottom:3px;margin:0 0 0 -2.5px}}
+.cb-dock-shell{background:rgba(255,255,255,.46);-webkit-backdrop-filter:blur(14px) saturate(1.3) brightness(1.06);backdrop-filter:blur(14px) saturate(1.3) brightness(1.06);box-shadow:inset 0 1px 1px rgba(255,255,255,.88),inset 0 0 0 1px rgba(148,163,184,.28),0 18px 36px -16px rgba(15,23,42,.35),0 2px 6px rgba(15,23,42,.08);color:#0f172a}
+.cb[data-theme="dark"] .cb-dock-shell{background:rgba(15,23,42,.48);box-shadow:inset 0 1px 1px rgba(255,255,255,.26),inset 0 0 0 1px rgba(255,255,255,.16),0 20px 44px -16px rgba(0,0,0,.68),0 2px 8px rgba(0,0,0,.22);color:#f1f5f9}
+.cb-dock-bubble{position:absolute;inset:0;border-radius:999px;pointer-events:none;z-index:0;
+  background:radial-gradient(125% 115% at 28% 12%,rgba(255,255,255,.82),rgba(255,255,255,.06) 55%),linear-gradient(135deg,rgba(125,211,252,.28),rgba(110,231,183,.18));
+  box-shadow:inset 0 1.5px 2px rgba(255,255,255,.92),inset 0 -2px 6px rgba(56,189,248,.28),inset 0 0 0 1.25px rgba(186,230,253,.72),0 6px 16px -6px rgba(15,23,42,.35)}
+.cb[data-theme="dark"] .cb-dock-bubble{
+  background:radial-gradient(125% 115% at 28% 12%,rgba(255,255,255,.32),rgba(255,255,255,.04) 55%),linear-gradient(135deg,rgba(96,165,250,.32),rgba(110,231,183,.26));
+  box-shadow:inset 0 1.5px 2px rgba(255,255,255,.65),inset 0 -2px 8px rgba(56,189,248,.35),inset 0 0 0 1.5px rgba(165,243,252,.65),0 8px 20px -6px rgba(0,0,0,.55)}
+.cb-dock-btn{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;opacity:.68;touch-action:manipulation;transition:opacity .2s,transform .18s cubic-bezier(.3,1.6,.5,1)}
+.cb-dock-btn[aria-current="page"]{opacity:1}
+.cb-dock-btn:active{transform:scale(.94)}
+@media (hover:hover){.cb-dock-btn:hover{opacity:1}}
+.cb-dock-btn svg{position:relative;z-index:1}
 .cb-row{transition:background-color .15s}
 @media (hover:hover){.cb-row:hover{background:var(--cb-surface-2)}}
 .cb-scroll{scrollbar-width:thin;scrollbar-color:var(--cb-line-2) transparent}
@@ -654,34 +661,45 @@ export default function CorbelSREDashboard() {
         <div className="cb-mesh pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true"><i /><i /><i /></div>
 
         <div className="relative mx-auto flex w-full max-w-[100rem] flex-col lg:h-full">
-          {/* Floating Pill Dock (left on desktop, bottom on mobile) */}
+          {/* Floating Liquid-Glass Pill Dock (left on desktop, bottom on mobile) */}
           <div className="fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex justify-center lg:absolute lg:inset-x-auto lg:bottom-0 lg:left-5 lg:top-0 lg:items-center">
             <motion.nav
               aria-label="Navigation"
-              className="relative flex gap-1 rounded-full bg-[var(--cb-dock)] p-1.5 text-[var(--cb-on-dock)] shadow-[0_20px_40px_-18px_rgba(10,20,30,.5)] lg:flex-col lg:p-2"
-              initial={{ opacity: 0, scale: 0.9 }}
+              className="cb-dock-shell relative flex gap-1 rounded-full p-1.5 lg:flex-col lg:p-2"
+              initial={{ opacity: 0, scale: 0.92 }}
               animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0.6, ease: EXPO }}
+              transition={{ duration: 0.45, ease: EXPO }}
             >
-              {navItems.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  onClick={() => setView(n.id)}
-                  aria-current={view === n.id ? "page" : undefined}
-                  aria-label={n.label}
-                  title={n.label}
-                  className="cb-dock-btn"
-                >
-                  <n.icon size={18} />
-                  {n.count ? (
-                    <span className="absolute right-px top-0.5 h-[18px] min-w-[18px] rounded-full bg-[var(--cb-coral)] px-[5px] text-center text-[11px] font-bold leading-[18px] text-[#14202a]">
-                      {n.count}
-                    </span>
-                  ) : null}
-                </button>
-              ))}
-              <span className="mx-1 my-2.5 w-px bg-white/15 lg:mx-2.5 lg:my-1 lg:h-px lg:w-auto" aria-hidden="true" />
+              {navItems.map((n) => {
+                const on = view === n.id;
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => setView(n.id)}
+                    aria-current={on ? "page" : undefined}
+                    aria-label={n.label}
+                    title={n.label}
+                    className="cb-dock-btn"
+                  >
+                    {on && (
+                      <motion.span
+                        layoutId="sre-dock-glass-bubble"
+                        className="cb-dock-bubble"
+                        transition={{ type: "spring", duration: 0.42, bounce: 0 }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <n.icon size={18} />
+                    {n.count ? (
+                      <span className="absolute right-0 top-0 z-[2] h-[18px] min-w-[18px] rounded-full bg-[#ea580c] px-[5px] text-center font-mono text-[10.5px] font-bold leading-[18px] text-white tabular-nums shadow-sm">
+                        {n.count}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+              <span className="mx-1 my-2.5 w-px bg-current opacity-15 lg:mx-2.5 lg:my-1 lg:h-px lg:w-auto" aria-hidden="true" />
               <button
                 type="button"
                 onClick={(e) => setThemeTo(theme === "dark" ? "light" : "dark", e.currentTarget)}
