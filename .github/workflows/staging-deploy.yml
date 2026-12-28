@@ -202,6 +202,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go_changed == 'true' || needs.changes.outputs.iac_changed == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      codeql_artifact_url: ${{ steps.codeql_upload.outputs.artifact-url }}
     permissions:
       actions: read
       contents: read
@@ -255,6 +257,7 @@ jobs:
           output: codeql-results
 
       - name: Upload CodeQL SARIF artifact
+        id: codeql_upload
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -414,6 +417,13 @@ jobs:
           format: spdx-json
           output-file: sre-agent-sbom.spdx.json
 
+      - name: Upload SBOM artifact
+        id: sbom_upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: sre-agent-sbom
+          path: sre-agent-sbom.spdx.json
+
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
@@ -493,6 +503,8 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           SHORT_SHA: ${{ needs.changes.outputs.short_sha }}
           COMMIT_MSG: ${{ needs.changes.outputs.commit_message }}
+          CODEQL_URL: ${{ needs.security-code.outputs.codeql_artifact_url }}
+          SBOM_URL: ${{ steps.sbom_upload.outputs.artifact-url }}
         shell: bash
         run: |
           set -euo pipefail
@@ -509,7 +521,17 @@ jobs:
             --arg msg "$COMMIT_MSG" \
             --arg run_url "$RUN_URL" \
             --arg commit_url "$COMMIT_URL" \
-            '{
+            --arg codeql_url "${CODEQL_URL:-}" \
+            --arg sbom_url "${SBOM_URL:-}" \
+            '
+            [
+              {type: "button", text: {type: "plain_text", text: "View Run"}, style: "primary", url: $run_url},
+              {type: "button", text: {type: "plain_text", text: "View Commit"}, url: $commit_url}
+            ]
+            + (if $codeql_url != "" then [{type: "button", text: {type: "plain_text", text: "CodeQL Report"}, url: $codeql_url}] else [] end)
+            + (if $sbom_url != "" then [{type: "button", text: {type: "plain_text", text: "SBOM Report"}, url: $sbom_url}] else [] end)
+            as $buttons |
+            {
               attachments: [{
                 color: "#16a34a",
                 blocks: [
@@ -521,10 +543,7 @@ jobs:
                     {type: "mrkdwn", text: ("*Branch / Commit:*\n`" + $branch + "` · `" + $sha + "`")}
                   ]},
                   {type: "section", text: {type: "mrkdwn", text: ("*Supply Chain:* `Cosign ✓` · `Syft SBOM ✓`\n*Security:* `Gitleaks ✓` · `TruffleHog ✓` · `gosec ✓` · `Semgrep ✓` · `CodeQL ✓` · `Trivy ✓` · `Hadolint ✓` · `Kyverno ✓`\n*Commit Message:* " + $msg)}},
-                  {type: "actions", elements: [
-                    {type: "button", text: {type: "plain_text", text: "View Run"}, style: "primary", url: $run_url},
-                    {type: "button", text: {type: "plain_text", text: "View Commit"}, url: $commit_url}
-                  ]}
+                  {type: "actions", elements: $buttons}
                 ]
               }]
             }' | curl --fail --silent --show-error -X POST "$SLACK_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-

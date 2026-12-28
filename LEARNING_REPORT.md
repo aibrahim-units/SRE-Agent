@@ -1800,3 +1800,52 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 ## 10. What Remains Unimplemented (Planned Only)
 - Re-running the `staging` workflow to bootstrap `sre-agent` in `platform-cluster` and verify the green Slack Block Kit card.
 - Creating real `sre-agent-secrets` in GKE (GCP Secret Manager / External Secrets Operator).
+
+
+---
+
+# Report: Embed Artifact Download Buttons in Slack Block Kit Cards
+
+## 1. What Was Implemented
+- Exposed `codeql_artifact_url` from the `security-code` job (`steps.codeql_upload.outputs.artifact-url`).
+- Added an `Upload SBOM artifact` step (`id: sbom_upload`) in `build-deploy` to capture the direct download URL for `sre-agent-sbom.spdx.json`.
+- Updated the Slack Block Kit success card in [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml) to include **`CodeQL Report`** and **`SBOM Report`** download buttons dynamically via `jq` whenever those URLs are present.
+
+## 2. Why We Need It
+- Lets the team jump straight from Slack to downloading the CodeQL SARIF and Syft SBOM reports without attaching files to Slack or digging through GitHub Actions pages.
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml`
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- Added `outputs.codeql_artifact_url` on `security-code`.
+- Added `id: codeql_upload` on CodeQL upload and `sbom_upload` step for Syft SBOM.
+- Built the Block Kit `actions.elements` array dynamically in `jq`, appending `CodeQL Report` and `SBOM Report` buttons only when non-empty.
+
+## 5. How the New Code Works
+- GitHub Actions `upload-artifact@v4` returns a direct `artifact-url` pointing to the artifact download on GitHub (requires repo read access for private repos).
+- `jq` conditionally includes the buttons so the Slack payload stays valid even if an upstream job was skipped.
+
+## 6. How It Connects to Existing Components
+- Enhances the existing green Block Kit deployment notification without changing security gates or Kubernetes deploy logic.
+
+## 7. New Concepts Introduced
+- **Dynamic Block Kit button arrays with `jq`:** prevents empty/invalid button URLs in Slack webhooks.
+- **Cross-job `artifact-url` passing:** threads download links directly from `security-code` into `build-deploy`.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (verified before push). |
+
+**Not tested:**
+- Live Slack delivery with the new artifact buttons (will fire on next `staging` deploy).
+
+## 9. Security Considerations
+- Reports remain inside GitHub's private repository artifacts; Slack only carries authenticated GitHub URLs (never raw files or public links).
+
+## 10. What Remains Unimplemented (Planned Only)
+- Re-running the `staging` workflow to verify deployment and inspect the final Slack card with report buttons.
