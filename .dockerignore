@@ -1,0 +1,11 @@
+.git
+.github
+sre-agent
+k8s
+migrations
+policies
+web/node_modules
+web/dist
+*.md
+*.kubeconfig
+.env

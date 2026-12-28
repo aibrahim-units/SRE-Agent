@@ -2249,3 +2249,58 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Wiring real `ES_URL` (`http://elasticsearch.backend.svc.cluster.local:9200`), `LLM_*`, `DATABASE_URL` (`ai/postgres-0:5432`), `JIRA_*`, `SLACK_*`, and `UI_USERNAME`/`UI_PASSWORD` in staging GKE.
+
+
+---
+
+# Report: Add `.dockerignore` & Verify 3-Stage shadcn/ui Image Live in k3d
+
+## 1. What Was Implemented
+- Created [.dockerignore](.dockerignore) excluding `.git`, `.github`, `k8s`, `migrations`, `policies`, `web/node_modules`, `web/dist`, `*.md`, `*.kubeconfig`, `.env`, and the local `sre-agent` binary.
+- Built the 3-stage Docker image (`node:20-alpine` → `golang:1.27-alpine` → `distroless:nonroot`) and imported it into `axon-cluster` (`k3d`).
+- Restarted `deploy/sre-agent` and verified the live shadcn/ui dashboard and API endpoints inside the cluster.
+
+## 2. Why We Need It
+- Without `.dockerignore`, Docker sent `103.89 MB` of build context (mostly `web/node_modules/` and `.git/`). Adding `.dockerignore` reduced build context to **`2.40 kB`**.
+- Verifying inside `axon-cluster` confirms the compiled React/Tailwind/shadcn/ui assets are copied to `/web/dist` and served cleanly by the distroless Go binary.
+
+## 3. Files Created or Modified
+- **Created:** `.dockerignore`
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- `.dockerignore`: excludes non-runtime/local folders and `web/node_modules` / `web/dist` from the Docker build context.
+
+## 5. How the New Code Works
+- Docker sends only `go.mod`, `go.sum`, `cmd/`, `internal/`, and `web/` source files (`2.40 kB`).
+- Stage 1 builds `web/dist`; Stage 2 builds `/sre-agent`; Stage 3 copies both into `distroless:nonroot` (`USER 65532:65532`).
+
+## 6. How It Connects to Existing Components
+- Speeds up both local `k3d` builds and GitHub Actions `build-deploy` builds.
+
+## 7. New Concepts Introduced
+- **`.dockerignore`:** keeps Docker builds fast, deterministic, and free of accidentally leaked `.env`/`*.kubeconfig` files.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| 3-stage Docker build + import | `docker build -t sre-agent:local` + `k3d image import sre-agent:local -c axon-cluster` | **Pass** (`53.1s`, build context **`2.40 kB`**). |
+| Rollout in k3d | `kubectl -n sre-agent rollout restart deploy/sre-agent` + `rollout status` | **Pass**. |
+| `GET /` (in-cluster) | `wget http://sre-agent:8090/` | **Pass** (served Vite `index.html` with `<div id="root"></div>`). |
+| `GET /assets/index-BMsD0NYv.js` | `wget ... \| wc -c` | **Pass (`193150` bytes)**. |
+| `GET /assets/index-9i_Ackqn.css` | `wget ... \| wc -c` | **Pass (`20634` bytes)** *(succeeded after old pod endpoint drained)*. |
+| `GET /healthz` | `wget http://sre-agent:8090/healthz` | **Pass (`ok`)**. |
+| `GET /api/session` | `wget http://sre-agent:8090/api/session` | **Pass** (`csrf_token`, `executor: dry-run`, `mode: ticket`). |
+| `GET /api/mode` | `wget http://sre-agent:8090/api/mode` | **Pass** (`{"executor":"dry-run","mode":"ticket"}`). |
+
+**Not tested:**
+- Interactive browser clicks on the k3d pod (user can open via `kubectl -n sre-agent port-forward svc/sre-agent 8090:8090` → `http://localhost:8090`).
+
+## 9. Security Considerations
+- `.dockerignore` prevents `.env` and `*.kubeconfig` from ever entering Docker build layers.
+- Distroless runtime continues running non-root (`USER 65532:65532`).
+
+## 10. What Remains Unimplemented (Planned Only)
+- Wiring real `ES_URL` (`http://elasticsearch.backend.svc.cluster.local:9200`), `LLM_*`, `DATABASE_URL` (`ai/postgres-0:5432`), `JIRA_*`, `SLACK_*`, and `UI_USERNAME`/`UI_PASSWORD` in staging GKE.
