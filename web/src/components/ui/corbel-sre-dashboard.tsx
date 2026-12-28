@@ -760,7 +760,7 @@ export default function CorbelSREDashboard() {
               <motion.h1 key={view} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: [0.2, 0, 0, 1] }} className="text-balance text-[28px] font-semibold leading-[1.1] tracking-[-0.025em] lg:text-[34px]">
                 {titles[view]}
               </motion.h1>
-              <div className="inline-flex h-[34px] items-center gap-2 rounded-full bg-[var(--cb-mint)] px-3.5 text-[13px] font-semibold text-[#14202a]">
+              <div className="inline-flex h-[34px] items-center gap-2 rounded-full bg-emerald-500/15 px-3.5 text-[13px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300">
                 <span className="cb-ping relative h-2 w-2 rounded-full bg-current" aria-hidden="true" />
                 <span>{autoRefresh ? "Live 15s" : "Paused"}</span>
               </div>
