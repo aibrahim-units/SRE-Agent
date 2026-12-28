@@ -39,7 +39,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-export type CorbelPalette = "mono" | "pastel" | "ocean" | "sage";
+export type CorbelPalette = "swiss" | "mono" | "pastel" | "ocean" | "sage";
 export type CorbelTheme = "light" | "dark";
 type View = "dashboard" | "queue" | "logs" | "settings";
 type StatusFilter = "all" | "pending" | "approved" | "rejected";
@@ -79,6 +79,7 @@ const IN_OUT: [number, number, number, number] = [0.65, 0, 0.35, 1];
 const CALM: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 const PALETTE_OPTS: { id: CorbelPalette; label: string; sw: string[] }[] = [
+  { id: "swiss", label: "Swiss", sw: ["#0b1120", "#2563eb", "#ea580c", "#e2e8f0"] },
   { id: "mono", label: "Mono", sw: ["#121212", "#ffffff", "#e2e2de", "#a6a6a1"] },
   { id: "pastel", label: "Pastel", sw: ["#a9d2f1", "#a7e1ca", "#f1e08f", "#f6b4a3"] },
   { id: "ocean", label: "Ocean", sw: ["#173f5f", "#9fcbef", "#9fdce0", "#8fc6d6"] },
@@ -114,9 +115,48 @@ const CORBEL_STYLE = `
   --cb-up:#22735c;--cb-up-soft:#d5eee4;--cb-down:#b1412a;--cb-down-soft:#f8e1da;
   --cb-warn:#85580a;--cb-warn-soft:#f5ead2;
   color-scheme:light;color:var(--cb-text);background:var(--cb-bg);
-  font-family:'Inter','Segoe UI Variable Display','Segoe UI','Helvetica Neue',ui-sans-serif,system-ui,-apple-system,sans-serif;
+  font-family:'IBM Plex Sans','Inter','Segoe UI',ui-sans-serif,system-ui,-apple-system,sans-serif;
   font-size:14px;font-weight:500;line-height:1.45;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
 }
+.cb code,.cb pre,.cb .font-mono{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
+.cb[data-palette="swiss"]{
+  --cb-bg:#f8fafc;--cb-mesh-a:transparent;--cb-mesh-b:transparent;--cb-mesh-c:transparent;
+  --cb-glass:#ffffff;--cb-glass-2:#f1f5f9;--cb-glass-3:#ffffff;--cb-rim:#e2e8f0;
+  --cb-float:#ffffff;--cb-surface:#ffffff;--cb-surface-2:#f1f5f9;
+  --cb-well:#e9eff8;--cb-line:#e2e8f0;--cb-line-2:#cbd5e1;
+  --cb-shadow:0 1px 2px rgba(15,23,42,.04);
+  --cb-shadow-pop:0 20px 50px -16px rgba(15,23,42,.22),0 0 0 1px #e2e8f0;
+  --cb-text:#1e293b;--cb-muted:#475569;--cb-faint:#64748b;
+  --cb-primary:#2563eb;--cb-primary-2:#60a5fa;--cb-primary-ink:#1d4ed8;--cb-primary-soft:#dbeafe;
+  --cb-pill:#0f172a;--cb-on-pill:#f8fafc;--cb-dock:#0f172a;--cb-on-dock:#f8fafc;
+  --cb-sky:#e0ecff;--cb-mint:#dcfce7;--cb-lemon:#fef3c7;--cb-coral:#fee2e2;
+  --cb-ocean:#0f172a;--cb-oc-1:#3b82f6;--cb-oc-2:#ea580c;--cb-oc-3:#ffffff;
+  --cb-c1:#2563eb;--cb-c2:#60a5fa;--cb-c3:#16a34a;--cb-c4:#ea580c;--cb-c5:#d97706;
+  --cb-armed:#ea580c;
+}
+.cb[data-palette="swiss"][data-theme="dark"]{
+  --cb-bg:#0b1120;--cb-mesh-a:transparent;--cb-mesh-b:transparent;--cb-mesh-c:transparent;
+  --cb-glass:#111827;--cb-glass-2:#1e293b;--cb-glass-3:#1e293b;--cb-rim:#1f2937;
+  --cb-float:#111827;--cb-surface:#111827;--cb-surface-2:#1e293b;
+  --cb-well:#1e293b;--cb-line:#1f2937;--cb-line-2:#334155;
+  --cb-shadow:0 1px 2px rgba(0,0,0,.35);
+  --cb-shadow-pop:0 24px 60px -16px rgba(0,0,0,.7),0 0 0 1px #1f2937;
+  --cb-text:#f1f5f9;--cb-muted:#94a3b8;--cb-faint:#7c8ca3;
+  --cb-primary:#3b82f6;--cb-primary-2:#60a5fa;--cb-primary-ink:#93c5fd;--cb-primary-soft:rgba(59,130,246,.16);
+  --cb-pill:#2563eb;--cb-on-pill:#ffffff;--cb-dock:#111827;--cb-on-dock:#f1f5f9;
+  --cb-sky:#172554;--cb-mint:#052e16;--cb-lemon:#451a03;--cb-coral:#450a0a;
+  --cb-ocean:#111827;--cb-oc-1:#3b82f6;--cb-oc-2:#f97316;--cb-oc-3:#f1f5f9;
+  --cb-armed:#f97316;
+}
+.cb[data-palette="swiss"] .cb-pane,.cb[data-palette="swiss"] .cb-tile,.cb[data-palette="swiss"] .cb-ocean{border-radius:14px;backdrop-filter:none}
+.cb[data-palette="swiss"][data-theme="dark"] .cb-tile{
+  --cb-text:#f1f5f9;--cb-muted:#cbd5e1;--cb-faint:#94a3b8;
+  --cb-well:rgba(255,255,255,.08);--cb-line:rgba(255,255,255,.12);--cb-line-2:rgba(255,255,255,.2);
+  border:1px solid rgba(255,255,255,.08);
+}
+.cb[data-palette="swiss"] .cb-pane{border:1px solid var(--cb-rim);box-shadow:var(--cb-shadow)}
+.cb[data-palette="swiss"] .cb-ocean{border:1px solid var(--cb-rim)}
+.cb[data-palette="swiss"] .cb-mesh{display:none}
 .cb[data-theme="dark"]{
   --cb-bg:#0c1216;--cb-mesh-a:rgba(70,140,200,.32);--cb-mesh-b:rgba(46,160,128,.24);--cb-mesh-c:rgba(230,120,95,.15);
   --cb-glass:rgba(255,255,255,.05);--cb-glass-2:rgba(255,255,255,.085);--cb-glass-3:#1d272e;--cb-rim:rgba(255,255,255,.075);
@@ -479,8 +519,8 @@ export default function CorbelSREDashboard() {
   const [palette, setPalette] = useState<CorbelPalette>(() => {
     try {
       const p = localStorage.getItem("sre-palette");
-      return p === "mono" || p === "pastel" || p === "ocean" || p === "sage" ? p : "pastel";
-    } catch { return "pastel"; }
+      return p === "swiss" || p === "mono" || p === "pastel" || p === "ocean" || p === "sage" ? p : "swiss";
+    } catch { return "swiss"; }
   });
   const [view, setView] = useState<View>("dashboard");
   const [session, setSession] = useState<SessionInfo>({ csrf_token: "", mode: "ticket", executor: "dry-run" });
@@ -771,17 +811,18 @@ export default function CorbelSREDashboard() {
                     {/* Operational Mode Command Banner (primary focal element) */}
                     <section
                       aria-label="Operational mode"
-                      className={`cb-pane col-span-12 flex flex-wrap items-center justify-between gap-4 p-5 ${isTicketMode ? "" : "border border-[#15803d]/35 bg-[#15803d]/[0.08]"}`}
+                      style={!isTicketMode ? { borderColor: "var(--cb-armed, #ea580c)", boxShadow: "inset 4px 0 0 var(--cb-armed, #ea580c)" } : undefined}
+                      className={`cb-pane col-span-12 flex flex-wrap items-center justify-between gap-4 p-5 ${isTicketMode ? "" : "border border-[#ea580c]/50 bg-[#ea580c]/[0.06]"}`}
                     >
                       <div className="grid max-w-[65ch] gap-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full ${isTicketMode ? "bg-[var(--cb-well)] text-[var(--cb-text)]" : "bg-[#15803d] text-white"}`} aria-hidden="true">
+                          <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full ${isTicketMode ? "bg-[var(--cb-well)] text-[var(--cb-text)]" : "bg-[#ea580c] text-white"}`} aria-hidden="true">
                             {isTicketMode ? <Ticket size={13} /> : <ShieldAlert size={13} />}
                           </span>
                           <h2 className="text-[16px] font-semibold tracking-[-0.015em]">
-                            {isTicketMode ? "Manual DevOps mode active" : "On-call SRE mode active"}
+                            {isTicketMode ? "Manual DevOps mode active" : "On-call SRE mode armed"}
                           </h2>
-                          <span className="cb-faint rounded-full bg-[var(--cb-well)] px-2.5 py-0.5 text-[11px] font-semibold" translate="no">
+                          <span className="cb-faint rounded-full bg-[var(--cb-well)] px-2.5 py-0.5 font-mono text-[11px] font-semibold" translate="no">
                             {session.executor}
                           </span>
                         </div>
@@ -802,14 +843,14 @@ export default function CorbelSREDashboard() {
                             aria-label={`Review ${stats[r]} pending ${r} risk incidents`}
                           >
                             <span>{r}</span>
-                            <span className="tabular-nums font-bold">{stats[r]}</span>
+                            <span className="font-mono font-bold tabular-nums">{stats[r]}</span>
                           </button>
                         ))}
                         <button
                           type="button"
                           disabled={busyKey === "mode"}
                           onClick={() => void postAction("/mode", { mode: nextMode }, "mode", `Switched to ${nextMode.toUpperCase()} mode`)}
-                          className={`cb-btn h-9 pl-3.5 pr-4 ${isTicketMode ? "cb-btn-up" : "cb-btn-ink"}`}
+                          className={`cb-btn h-9 pl-3.5 pr-4 ${isTicketMode ? "bg-[#ea580c] text-white shadow-none" : "cb-btn-ink"}`}
                         >
                           {isTicketMode ? <ShieldAlert size={14} /> : <Ticket size={14} />}
                           <span>{isTicketMode ? "Switch to SRE mode" : "Pause to ticket mode"}</span>
@@ -817,28 +858,50 @@ export default function CorbelSREDashboard() {
                       </div>
                     </section>
 
-                    {/* 4 Solid Corbel KPI Tiles (static surfaces, tabular numerals) */}
-                    <section className="col-span-12 grid grid-cols-2 gap-4 lg:grid-cols-4">
+                    {/* 3 KPI Tiles + Accessible Severity Distribution Strip */}
+                    <section className="col-span-12 grid grid-cols-2 gap-4 lg:grid-cols-12">
                       {[
                         { tone: "sky", label: "Total incidents", val: stats.total, sub: "Tracked recommendations" },
                         { tone: "lemon", label: "Pending review", val: stats.pending, sub: "Waiting for decision" },
                         { tone: "mint", label: "Approved", val: stats.approved, sub: `Executor: ${session.executor}` },
-                        { tone: "coral", label: "Rejected", val: stats.rejected, sub: "Blocked or declined" },
                       ].map((k, i) => (
                         <motion.article
                           key={k.label}
-                          className={`cb-tile cb-${k.tone} grid gap-2 px-5 py-4`}
+                          className={`cb-tile cb-${k.tone} col-span-1 grid gap-2 px-5 py-4 lg:col-span-2`}
                           initial={{ opacity: 0, y: 10 }}
                           animate={{ opacity: 1, y: 0 }}
                           transition={{ duration: 0.3, ease: [0.2, 0, 0, 1], delay: i * 0.04 }}
                         >
                           <p className="cb-muted text-[12.5px] font-semibold">{k.label}</p>
-                          <p className="tabular-nums text-[30px] font-semibold leading-none tracking-[-0.03em]">
+                          <p className="font-mono text-[30px] font-semibold leading-none tracking-[-0.03em] tabular-nums">
                             <Count value={k.val} delay={0.05} />
                           </p>
                           <p className="cb-faint text-xs">{k.sub}</p>
                         </motion.article>
                       ))}
+
+                      <article className="cb-pane col-span-2 grid content-between gap-3 px-5 py-4 lg:col-span-6" aria-label="Pending severity distribution">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-[12.5px] font-semibold">Pending severity distribution</h3>
+                          <span className="cb-faint font-mono text-xs tabular-nums">{stats.pending} active · {stats.rejected} rejected</span>
+                        </div>
+                        <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--cb-well)]" role="img" aria-label={`High ${stats.high}, Medium ${stats.medium}, Low ${stats.low}`}>
+                          {stats.pending > 0 ? (
+                            <>
+                              {stats.high > 0 && <div className="h-full bg-[#dc2626]" style={{ width: `${(stats.high / stats.pending) * 100}%` }} />}
+                              {stats.medium > 0 && <div className="h-full bg-[#d97706]" style={{ width: `${(stats.medium / stats.pending) * 100}%` }} />}
+                              {stats.low > 0 && <div className="h-full bg-[#16a34a]" style={{ width: `${(stats.low / stats.pending) * 100}%` }} />}
+                            </>
+                          ) : (
+                            <div className="h-full w-full bg-[#16a34a]/30" />
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
+                          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-[#dc2626]" aria-hidden="true" /><b>High</b> <span className="cb-muted font-mono tabular-nums">{stats.high}</span></span>
+                          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-[#d97706]" aria-hidden="true" /><b>Medium</b> <span className="cb-muted font-mono tabular-nums">{stats.medium}</span></span>
+                          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm bg-[#16a34a]" aria-hidden="true" /><b>Low</b> <span className="cb-muted font-mono tabular-nums">{stats.low}</span></span>
+                        </div>
+                      </article>
                     </section>
 
                     {/* Ocean Gauge Card */}
@@ -1049,7 +1112,7 @@ export default function CorbelSREDashboard() {
                           <b className="block text-sm font-semibold">Color Palette</b>
                           <small className="cb-faint text-xs">Pick any Corbel palette.</small>
                         </div>
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                           {PALETTE_OPTS.map((p) => {
                             const on = p.id === palette;
                             return (

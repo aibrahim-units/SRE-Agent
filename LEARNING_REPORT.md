@@ -2475,3 +2475,56 @@ No secrets or environment variables changed.
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Wiring real GKE backend services (`elasticsearch.backend.svc.cluster.local:9200`, `ai/postgres-0:5432`, LLM, Slack, Jira, `UI_USERNAME`/`UI_PASSWORD`).
+
+
+---
+
+# Update: Swiss Control Room Theme & Severity Distribution Strip
+
+## 1. Objective
+Apply the **Swiss Control Room** design direction synthesized from `ui-ux-pro-max` + `senior-creative-frontend` as the new default `"swiss"` palette with `IBM Plex Sans` + `JetBrains Mono`, an armed Safety Orange (`#EA580C`) mode indicator, and an accessible **Pending Severity Distribution Strip** while keeping `mono`, `pastel`, `ocean`, and `sage` selectable in Settings.
+
+## 2. Files Changed
+- `web/index.html`: added Google Fonts links for `IBM Plex Sans` and `JetBrains Mono` with system fallbacks.
+- `web/src/components/ui/corbel-sre-dashboard.tsx`:
+  - Added `"swiss"` to `CorbelPalette` and set it as the default palette (`localStorage` fallback).
+  - Added Swiss Control Room light (`#F8FAFC`/`#FFFFFF`/`#E2E8F0`/`#2563EB`/`#EA580C`) and dark (`#0B1120`/`#111827`/`#1F2937`/`#3B82F6`/`#F97316`) tokens, `1px` structural hairlines, crisp `14px` radii, and hidden mesh background for `"swiss"`.
+  - Switched fonts to `IBM Plex Sans` (UI) and `JetBrains Mono` (identifiers, commands, counters).
+  - Highlighted the Operational Mode Command Banner with a `Safety Orange` (`#EA580C` / `#F97316`) edge when live `SRE Mode` is armed.
+  - Added the accessible **Pending Severity Distribution Strip** (proportional stacked bar + numeric counts + explicit `High`/`Medium`/`Low` text labels) alongside the 3 primary KPI tiles.
+  - Expanded Settings palette grid from `sm:grid-cols-4` to `sm:grid-cols-5`.
+
+## 3. Architecture Summary
+No backend, API, or Kubernetes manifest changes. Rebuilt via existing 3-stage `Dockerfile` (`node:20-alpine` → `golang:1.27-alpine` → `gcr.io/distroless/static-debian12:nonroot`).
+
+## 4. Key Tradeoffs
+- Google Fonts load progressively with local system sans/mono fallbacks so offline clusters still render cleanly.
+- Keeping `mono`, `pastel`, `ocean`, and `sage` available avoids breaking saved user preferences.
+
+## 5. Configuration & Secrets
+No secrets or environment variables changed.
+
+## 6. Integration Notes
+- Existing backend endpoints unchanged; deployed and verified inside local `k3d` (`axon-cluster`, namespace `sre-agent`).
+
+## 7. New Concepts Introduced
+- **Semantic armed-mode accent:** reserving `Safety Orange` exclusively for `SRE Mode Armed` keeps visual urgency unambiguous.
+- **Accessible severity distribution bar:** encodes proportions with bar length, numeric counts, and text labels (never color alone).
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| 3-stage Docker build + `k3d` import | `docker build -t sre-agent:dev .` + `k3d image import sre-agent:dev -c axon-cluster` | **Pass** (`tsc -b && vite build` `14.1s`, image built `15.9s`, context `74.90kB`). |
+| Rollout in `k3d` | `kubectl -n sre-agent rollout restart deploy/sre-agent` + `rollout status` | **Pass** (`deployment "sre-agent" successfully rolled out`). |
+| In-cluster `/healthz` & `/` | `busybox:1.36` `wget` inside `sre-agent` namespace | **Pass** — caught that `deploy/sre-agent` uses `sre-agent:local` (`imagePullPolicy: Never`); rebuilt & imported `sre-agent:local`, verified live HTML serves `IBM Plex Sans`, `JetBrains Mono`, `index-rvb8ROUU.js`, and `index-Bz3OGJYi.css`. |
+
+**Not tested:**
+- Live browser visual/theme-switch walkthrough and GKE staging deployment (triggered on push to `main`).
+
+## 9. Security Considerations
+- No new npm/Go dependencies added; image remains non-root distroless (`USER 65532:65532`).
+
+## 10. What Remains Unimplemented (Planned Only)
+- Wiring real GKE backend services (`elasticsearch.backend.svc.cluster.local:9200`, `ai/postgres-0:5432`, LLM, Slack, Jira, `UI_USERNAME`/`UI_PASSWORD`).
