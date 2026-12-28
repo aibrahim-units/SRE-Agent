@@ -2304,3 +2304,65 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Wiring real `ES_URL` (`http://elasticsearch.backend.svc.cluster.local:9200`), `LLM_*`, `DATABASE_URL` (`ai/postgres-0:5432`), `JIRA_*`, `SLACK_*`, and `UI_USERNAME`/`UI_PASSWORD` in staging GKE.
+
+
+---
+
+# Report: Corbel-Inspired SRE Dashboard (`motion` + 4 Palettes + Side-Sheet Drawer)
+
+## 1. What Was Implemented
+- Installed **`motion`** in `web/` (`web/package.json`, `web/package-lock.json`).
+- Built [web/src/components/ui/corbel-sre-dashboard.tsx](web/src/components/ui/corbel-sre-dashboard.tsx) adopting the **Corbel** design system (drifting mesh background, glassmorphic panes, solid KPI tiles, floating pill dock, animated `Segmented` tabs, semicircular `Gauge`, namespace donut, floating `Sheet` incident drawer, pill toasts, **light/dark circular view transition**, and **4 switchable palettes: `mono`, `pastel`, `ocean`, `sage`**) wired directly to the live Go SRE Agent API.
+- Updated [web/src/App.tsx](web/src/App.tsx) to render `<CorbelSREDashboard />`.
+- Rebuilt the 3-stage Docker image, imported into `axon-cluster`, rolled out `deploy/sre-agent`, and verified live in k3d.
+
+## 2. Why We Need It
+- Delivers a calm, high-craft, Family/Gumroad/Clay-inspired SRE interface with zero fake sales data — every number, gauge, donut, table row, log entry, mode switch, and action button uses real SRE Agent endpoints.
+
+## 3. Files Created or Modified
+- **Created:** `web/src/components/ui/corbel-sre-dashboard.tsx`
+- **Modified:** `web/src/App.tsx`, `web/package.json`, `web/package-lock.json`
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- 4 views (`Dashboard`, `Approval Queue`, `Recent EFK Logs`, `Settings`) accessible from both the floating pill dock (left on desktop, bottom on mobile) and top navigation pill bar.
+- 4 solid Corbel KPI tiles (`sky`, `lemon`, `mint`, `coral`) with count-up animations (`Total incidents`, `Pending review`, `Approved`, `Rejected`).
+- `cb-ocean` semicircular `Triage Progress` gauge + `Incidents by Namespace` donut + `Latest Recommendations` table.
+- Clicking any recommendation row opens the animated right-side **`Sheet`** drawer with Issue, AI Suggested Fix, proposed command with one-click Copy, execution/Jira result, and `Approve` (paused in `ticket` mode), `Reject`, and `Create Jira Ticket` actions.
+- Settings view offers live **Light/Dark** theme wipe, **4 color palettes** (`mono`, `pastel`, `ocean`, `sage`, saved in `localStorage`), live **Ticket/SRE mode switcher** (`POST /mode`), and 15s auto-refresh toggle.
+
+## 5. How the New Code Works
+- Loads `/api/session`, `/api/recommendations`, and `/api/logs` on mount and every 15s when `Auto` is active.
+- Mutations send CSRF-protected `POST` requests with `X-Requested-With: fetch` and display animated pill toasts.
+
+## 6. How It Connects to Existing Components
+- Zero backend changes required — plugs directly into `GET /api/session`, `GET /api/recommendations`, `GET /api/logs`, `POST /mode`, `POST /recommendations/{id}/{action}`, and `POST /recommendations/{id}/jira`.
+
+## 7. New Concepts Introduced
+- **`motion/react` (`MotionConfig`, `AnimatePresence`, `useMotionValue`, `useTransform`):** smooth spring/expo transitions with automatic `prefers-reduced-motion` support.
+- **View Transitions API (`document.startViewTransition`):** circular reveal wipe when toggling Light/Dark theme.
+- **Semantic CSS token theming:** switching `data-theme` and `data-palette` re-skins every pane, tile, gauge, donut, and pill instantaneously.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Frontend install | `npm --prefix web install motion` | **Pass** (+4 packages, `6s`). |
+| TypeScript & Vite build | `npm --prefix web run build` | **Pass** (`7.61s`, JS `107.82 kB` gzip, CSS `5.93 kB` gzip). |
+| 3-stage Docker build + k3d import | `docker build -t sre-agent:local` + `k3d image import sre-agent:local -c axon-cluster` | **Pass** (`22.5s`, context `154.28 kB`). |
+| Rollout in k3d | `kubectl -n sre-agent rollout restart deploy/sre-agent` + `rollout status` | **Pass**. |
+| `GET /` (in-cluster) | `wget http://sre-agent:8090/` | **Pass** (`index-AlAfoDQS.js`, `index-D2rJlmhO.css`). |
+| `GET /assets/index-AlAfoDQS.js` | `wget ... \| wc -c` | **Pass (`324642` bytes)**. |
+| `GET /assets/index-D2rJlmhO.css` | `wget ... \| wc -c` | **Pass (`25428` bytes)**. |
+| `GET /healthz` & `/api/session` | `wget` inside `sre-agent` namespace | **Pass** (`ok`, `executor: dry-run`, `mode: ticket`). |
+
+**Not tested:**
+- Live GKE staging rollout (will trigger automatically upon push to `main`).
+
+## 9. Security Considerations
+- All mutations remain CSRF-protected with `sre_csrf` (`Secure: true`, `HttpOnly`, `SameSite=Lax`).
+- Production image stays distroless non-root (`USER 65532:65532`).
+
+## 10. What Remains Unimplemented (Planned Only)
+- Wiring real GKE backend services (`elasticsearch.backend.svc.cluster.local:9200`, `ai/postgres-0:5432`, LLM, Slack, Jira, `UI_USERNAME`/`UI_PASSWORD`).
