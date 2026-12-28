@@ -17,8 +17,9 @@ import {
   useReducedMotion,
   useTransform,
 } from "motion/react";
+import { LiquidNavbar, type NimbusFx } from "@/components/ui/liquid-glass-navbar";
+import { RobotFaceLogo } from "@/components/ui/robot-face-logo";
 import {
-  Activity,
   Check,
   CheckCircle2,
   ClipboardCopy,
@@ -739,37 +740,38 @@ export default function CorbelSREDashboard() {
 
           {/* Top Bar */}
           <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3.5 px-4 pb-3 pt-4 sm:px-6 lg:grid-cols-[auto_1fr_auto] lg:gap-5 lg:pb-4 lg:pl-[104px] lg:pr-7 lg:pt-[22px]">
-            <button type="button" onClick={() => setView("dashboard")} className="inline-flex min-w-0 items-center gap-2.5 text-left">
-              <span className="grid h-10 w-10 flex-none place-items-center rounded-[13px] bg-[var(--cb-pill)] text-[var(--cb-on-pill)]">
-                <Activity size={20} />
-              </span>
+            <button type="button" onClick={() => setView("dashboard")} className="inline-flex min-w-0 items-center gap-2.5 text-left" aria-label="Go to Overview">
+              <RobotFaceLogo armed={!isTicketMode} />
               <span className="grid min-w-0 leading-[1.2]">
-                <b className="truncate text-[17px] font-bold tracking-[-0.02em]">SRE Agent</b>
-                <small className="cb-muted whitespace-nowrap text-xs">GKE + EFK · {session.executor}</small>
+                <b className="truncate text-[17px] font-bold tracking-[-0.02em]" translate="no">SRE Agent</b>
+                <small className="cb-muted whitespace-nowrap font-mono text-[11px]" translate="no">GKE + EFK · {session.executor}</small>
               </span>
             </button>
 
             <div className="hidden justify-self-center lg:block">
-              <div className="flex items-center gap-1 rounded-full bg-[var(--cb-glass)] p-1 shadow-[inset_0_0_0_1px_var(--cb-rim)] backdrop-blur-md">
-                {navItems.map((n) => {
-                  const on = view === n.id;
-                  return (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() => setView(n.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[13.5px] font-semibold transition-colors ${on ? "bg-[var(--cb-pill)] text-[var(--cb-on-pill)]" : "cb-muted hover:text-[var(--cb-text)]"}`}
-                    >
-                      {n.label}
-                      {n.count ? (
-                        <span className={`min-w-5 rounded-full px-1.5 text-center text-[11px] font-bold leading-4 ${on ? "bg-white/20" : "cb-well"}`}>
-                          {n.count}
-                        </span>
-                      ) : null}
-                    </button>
-                  );
+              <LiquidNavbar
+                tone={theme === "dark" ? "dark" : "light"}
+                active={Math.max(0, navItems.findIndex((n) => n.id === view))}
+                onChange={(idx) => {
+                  const target = navItems[idx];
+                  if (target) setView(target.id);
+                }}
+                items={navItems.map((n) => {
+                  const fxMap: Record<View, NimbusFx> = {
+                    dashboard: "glow",
+                    queue: "pop",
+                    logs: "wave",
+                    settings: "spin",
+                  };
+                  const Icon = n.icon;
+                  return {
+                    label: n.label,
+                    icon: <Icon size={16} aria-hidden="true" />,
+                    badge: n.count || undefined,
+                    fx: fxMap[n.id],
+                  };
                 })}
-              </div>
+              />
             </div>
 
             <div className="flex items-center gap-2">

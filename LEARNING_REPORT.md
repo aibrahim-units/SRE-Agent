@@ -2528,3 +2528,54 @@ No secrets or environment variables changed.
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Wiring real GKE backend services (`elasticsearch.backend.svc.cluster.local:9200`, `ai/postgres-0:5432`, LLM, Slack, Jira, `UI_USERNAME`/`UI_PASSWORD`).
+
+
+---
+
+# Update: Animated Robot Face Badge & Liquid Glass Navbar
+
+## 1. Objective
+Replace the static pulse icon (`Activity`) in the SRE Agent header badge with an animated blinking robot face (`RobotFaceLogo`) and integrate the zero-dependency Nimbus UI WebGL liquid-glass pill navbar (`LiquidNavbar`) wired to dashboard navigation.
+
+## 2. Files Changed
+- `web/src/components/ui/robot-face-logo.tsx`: new Family/Clay-inspired rounded mascot SVG with periodic blink, pulsing antenna node (`#38bdf8` in Ticket mode, `#ea580c` / `#fef08a` when SRE mode is armed), gentle hover nod, and `prefers-reduced-motion` support.
+- `web/src/components/ui/liquid-glass-navbar.tsx`: integrated Nimbus UI WebGL water-drop pill navbar with CSS fallback, adapted to project tokens, keyboard arrow nav, reduced-motion support, and optional `badge` counts (zero extra npm dependencies).
+- `web/src/components/ui/corbel-sre-dashboard.tsx`: replaced `<Activity />` badge with `<RobotFaceLogo armed={!isTicketMode} />` and replaced static center pill tabs with `<LiquidNavbar />` (`Overview`/`Queue`/`Logs`/`Settings`, per-tab `fx`, Light/Dark `tone`, live pending badge).
+
+## 3. Architecture Summary
+Pure frontend addition in `web/src/components/ui/` bundled inside the existing 3-stage distroless image (`sre-agent:local`). No backend, API, or manifest changes.
+
+## 4. Key Tradeoffs
+- Zero external dependencies added — `LiquidNavbar` uses raw WebGL with an automatic CSS drop fallback if WebGL is unavailable or context is lost.
+- Off-screen/hidden tabs pause the WebGL `requestAnimationFrame` loop via `IntersectionObserver` + `visibilitychange`.
+
+## 5. Configuration & Secrets
+No secrets or environment variables changed.
+
+## 6. Integration Notes
+- Wired to existing `view`, `setView`, `theme`, `navItems`, and `isTicketMode` state.
+- Committed **locally only** (not pushed to remotes, pending user confirmation).
+
+## 7. New Concepts Introduced
+- **WebGL metaball drop physics:** two spring-coupled capsules + satellite droplets + ripple ring buffer rendered inside a bounded pill canvas.
+- **Mode-reactive mascot badge:** `data-armed` switches both shell color and eye/antenna tint for immediate peripheral mode awareness.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| 3-stage Docker build + `k3d` import | `docker build -t sre-agent:local .` + `k3d image import sre-agent:local -c axon-cluster` | **Pass** (`tsc -b && vite build` `12.2s`, image context `104.23kB`). |
+| Rollout in `k3d` | `kubectl -n sre-agent rollout restart deploy/sre-agent` + `rollout status` | **Pass** (`deployment "sre-agent" successfully rolled out`). |
+| Live HTML check (in-cluster) | `busybox:1.36` `wget -qO- http://sre-agent:8090/` | **Pass** (served `index-DW3Ycbel.js`, `index-CCTq0wNs.css`, `IBM Plex Sans`, `JetBrains Mono`). |
+
+**Not tested:**
+- Live browser visual/WebGL interaction check (user can inspect via local port-forward) and remote push (held per user instruction).
+
+## 9. Security Considerations
+- Zero new npm or Go dependencies; image stays distroless non-root (`USER 65532:65532`).
+- Existing `sre_csrf` and HMAC protections untouched.
+
+## 10. What Remains Unimplemented (Planned Only)
+- User visual review and confirmation before pushing to `origin/main` and `work/main`.
+- Wiring real GKE backend services (`elasticsearch.backend.svc.cluster.local:9200`, `ai/postgres-0:5432`, LLM, Slack, Jira, `UI_USERNAME`/`UI_PASSWORD`).
