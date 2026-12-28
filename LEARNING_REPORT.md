@@ -1751,3 +1751,52 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Re-running the `staging` workflow on GitHub Actions to verify `security-code` turns green and `build-deploy` runs end to end.
+
+
+---
+
+# Report: Declarative K8s Manifest Apply on First Deploy & `k8s/` Changes
+
+## 1. What Was Implemented
+- Added `k8s_changed` detection to the `changes` job in [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml) (watches top-level `k8s/*.yaml`, explicitly excluding `k8s/k3d/` and `k8s/secret.example.yaml`).
+- Added an `Apply K8s manifests (on first deploy or k8s/ changes)` step inside `build-deploy` right before `kubectl set image`.
+- Updated `go_changed` to also match `Dockerfile` changes so image rebuilds trigger cleanly when `Dockerfile` changes.
+
+## 2. Why We Need It
+- The first staging deploy passed every CI/DevSecOps gate, built, scanned with Trivy, generated a Syft SBOM, pushed to Artifact Registry, signed with Cosign, and authenticated to GKE — then failed with `Error from server (NotFound): deployments.apps "sre-agent" not found` because the `k8s/` manifests had not been applied yet.
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml`
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- Added `k8s_changed` job output in `changes`.
+- Added conditional `kubectl apply` step applying `namespace.yaml`, `configmap.yaml`, `service.yaml`, `networkpolicy.yaml`, `deployment.yaml`, and `rbac.yaml` (with a safe warning if an optional target namespace in `rbac.yaml` does not exist yet).
+- Never applies `k8s/k3d/` or `k8s/secret.example.yaml`.
+
+## 5. How the New Code Works
+- If `k8s/` changed OR `deployment/sre-agent` does not exist yet in `platform-cluster`, the workflow applies the production manifests declaratively.
+- On subsequent code-only pushes where `k8s/` is unchanged and the deployment already exists, it skips manifest apply and only updates the container image tag to `short_sha`.
+
+## 6. How It Connects to Existing Components
+- Works cleanly with the existing hardened manifests under `k8s/` and preserves real cluster secrets (`sre-agent-secrets`).
+
+## 7. New Concepts Introduced
+- **Declarative bootstrap + change-aware apply:** combines automatic first-time deployment with minimal diff-based updates on later pushes.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (verified before push). |
+
+**Not tested:**
+- Re-running the `staging` workflow on GitHub Actions against `platform-cluster` (will run on next dispatch/push).
+
+## 9. Security Considerations
+- `k8s/secret.example.yaml` and `k8s/k3d/` are strictly excluded from GKE staging deploys.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Re-running the `staging` workflow to bootstrap `sre-agent` in `platform-cluster` and verify the green Slack Block Kit card.
+- Creating real `sre-agent-secrets` in GKE (GCP Secret Manager / External Secrets Operator).

@@ -42,6 +42,7 @@ jobs:
       commit_message: ${{ steps.meta.outputs.commit_message }}
       go_changed: ${{ steps.filter.outputs.go_changed }}
       iac_changed: ${{ steps.filter.outputs.iac_changed }}
+      k8s_changed: ${{ steps.filter.outputs.k8s_changed }}
       deploy_needed: ${{ steps.filter.outputs.deploy_needed }}
       migrations_changed: ${{ steps.filter.outputs.migrations_changed }}
     steps:
@@ -68,6 +69,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "go_changed=true" >> "$GITHUB_OUTPUT"
             echo "iac_changed=true" >> "$GITHUB_OUTPUT"
+            echo "k8s_changed=true" >> "$GITHUB_OUTPUT"
             echo "deploy_needed=true" >> "$GITHUB_OUTPUT"
             echo "migrations_changed=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -77,15 +79,19 @@ jobs:
 
           GO_CHANGED="false"
           IAC_CHANGED="false"
+          K8S_CHANGED="false"
           DEPLOY_NEEDED="false"
           MIGRATIONS_CHANGED="false"
 
-          if echo "$CHANGED" | grep -qE '^(cmd/|internal/|go\.mod$|go\.sum$)'; then
+          if echo "$CHANGED" | grep -qE '^(cmd/|internal/|go\.mod$|go\.sum$|Dockerfile$)'; then
             GO_CHANGED="true"
             DEPLOY_NEEDED="true"
           fi
           if echo "$CHANGED" | grep -qE '^(Dockerfile$|k8s/|policies/)'; then
             IAC_CHANGED="true"
+          fi
+          if echo "$CHANGED" | grep -E '^k8s/[^/]+\.ya?ml$' | grep -qv 'secret\.example\.yaml$'; then
+            K8S_CHANGED="true"
             DEPLOY_NEEDED="true"
           fi
           if echo "$CHANGED" | grep -qE '^migrations/'; then
@@ -94,6 +100,7 @@ jobs:
 
           echo "go_changed=${GO_CHANGED}" >> "$GITHUB_OUTPUT"
           echo "iac_changed=${IAC_CHANGED}" >> "$GITHUB_OUTPUT"
+          echo "k8s_changed=${K8S_CHANGED}" >> "$GITHUB_OUTPUT"
           echo "deploy_needed=${DEPLOY_NEEDED}" >> "$GITHUB_OUTPUT"
           echo "migrations_changed=${MIGRATIONS_CHANGED}" >> "$GITHUB_OUTPUT"
 
@@ -438,6 +445,25 @@ jobs:
           cluster_name: ${{ env.CLUSTER_NAME }}
           location: ${{ env.CLUSTER_ZONE }}
           project_id: ${{ env.PROJECT_ID }}
+
+      - name: Apply K8s manifests (on first deploy or k8s/ changes)
+        env:
+          K8S_CHANGED: ${{ needs.changes.outputs.k8s_changed }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$K8S_CHANGED" = "true" ] || ! kubectl get "deployment/${DEPLOYMENT_NAME}" -n "${CLUSTER_NAMESPACE}" >/dev/null 2>&1; then
+            echo "Applying GKE manifests from k8s/ (excluding k8s/k3d/ and secret.example.yaml)..."
+            kubectl apply -f k8s/namespace.yaml
+            kubectl apply \
+              -f k8s/configmap.yaml \
+              -f k8s/service.yaml \
+              -f k8s/networkpolicy.yaml \
+              -f k8s/deployment.yaml
+            kubectl apply -f k8s/rbac.yaml || echo "Warning: rbac.yaml had partial apply (check if target namespace exists)."
+          else
+            echo "No k8s/ changes detected and deployment exists; skipping manifest apply."
+          fi
 
       - name: Deploy new image to GKE staging
         shell: bash
