@@ -1706,3 +1706,48 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Re-running the `staging` workflow on GitHub Actions to verify `CodeQL` and `build-deploy`.
+
+
+---
+
+# Report: Set `upload: false` for CodeQL on Private Repo Without GHAS
+
+## 1. What Was Implemented
+- Set `upload: false` and `output: codeql-results` on `github/codeql-action/analyze@v3` in [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml).
+- Added an `actions/upload-artifact@v4` step to save `codeql-results/` as a downloadable workflow artifact (`codeql-sarif`).
+
+## 2. Why We Need It
+- CodeQL evaluated all 36 Go security queries cleanly, then failed on upload because GitHub Code Scanning (GHAS) is not enabled on the private repo `unitstech/SRE-Agent`.
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml`
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- Added `with: { upload: false, output: codeql-results }` to `Perform CodeQL Analysis`.
+- Added `Upload CodeQL SARIF artifact` (`actions/upload-artifact@v4`).
+
+## 5. How the New Code Works
+- CodeQL still runs all 36 Go security queries locally on the runner and outputs the SARIF report into `codeql-results/`, which is attached to the workflow run instead of hitting the disabled Code Scanning API.
+
+## 6. How It Connects to Existing Components
+- Completes the `security-code` job without requiring paid GitHub Advanced Security (GHAS).
+
+## 7. New Concepts Introduced
+- **Local SARIF artifact upload:** keeps full CodeQL analysis results available even on private repos without GHAS.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (verified before push). |
+
+**Not tested:**
+- Re-running the `staging` workflow on GitHub Actions after pushing this fix.
+
+## 9. Security Considerations
+- CodeQL still analyzes all Go security queries; SARIF output is saved inside the private repository's workflow artifacts.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Re-running the `staging` workflow on GitHub Actions to verify `security-code` turns green and `build-deploy` runs end to end.
