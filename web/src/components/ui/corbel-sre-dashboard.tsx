@@ -234,6 +234,7 @@ const CORBEL_STYLE = `
 @media (hover:hover){.cb-btn-info:hover:not(:disabled){background:#1e40af}}
 .cb-btn:focus-visible,.cb-dock-btn:focus-visible,.cb-row:focus-visible,.cb [role="tab"]:focus-visible{outline:2px solid var(--cb-text);outline-offset:2px}
 .cb-input{width:100%;height:38px;padding:0 14px;border:0;border-radius:999px;background:var(--cb-glass-2);box-shadow:inset 0 0 0 1px var(--cb-line-2);color:var(--cb-text);font:inherit;font-size:13px}
+.cb-input-icon{padding-left:38px}
 .cb-input::placeholder{color:var(--cb-faint)}
 .cb-input:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--cb-text)}
 .cb-tile{
@@ -973,7 +974,7 @@ export default function CorbelSREDashboard() {
                         <label className="relative w-56 max-sm:w-full">
                           <span className="sr-only">Search recommendations</span>
                           <Search size={15} aria-hidden="true" className="cb-faint pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input className="cb-input pl-9 text-base sm:text-[13px]" aria-label="Search recommendations" autoComplete="off" spellCheck={false} placeholder="Search pod, issue…" value={query} onChange={(e) => setQuery(e.target.value)} />
+                          <input className="cb-input cb-input-icon text-base sm:text-[13px]" aria-label="Search recommendations" autoComplete="off" spellCheck={false} placeholder="Search pod, issue…" value={query} onChange={(e) => setQuery(e.target.value)} />
                         </label>
                       </div>
                     </div>
@@ -1024,7 +1025,7 @@ export default function CorbelSREDashboard() {
                     <label className="relative max-w-sm">
                       <span className="sr-only">Filter logs</span>
                       <Search size={15} aria-hidden="true" className="cb-faint pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input className="cb-input pl-9 text-base sm:text-[13px]" aria-label="Filter logs" autoComplete="off" spellCheck={false} placeholder="Filter logs…" value={query} onChange={(e) => setQuery(e.target.value)} />
+                      <input className="cb-input cb-input-icon text-base sm:text-[13px]" aria-label="Filter logs" autoComplete="off" spellCheck={false} placeholder="Filter logs…" value={query} onChange={(e) => setQuery(e.target.value)} />
                     </label>
                     <div className="cb-pane divide-y divide-[var(--cb-line)] overflow-hidden">
                       {filteredLogs.map((l) => (
