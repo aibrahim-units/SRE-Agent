@@ -1,0 +1,58 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: sre-agent-baseline-hardening
+  annotations:
+    policies.kyverno.io/title: SRE Agent Baseline Hardening
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Ensures the sre-agent Deployment runs as non-root with a read-only root
+      filesystem, no privilege escalation, and all Linux capabilities dropped.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-non-root-and-readonly-fs
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+              names:
+                - sre-agent
+      validate:
+        message: >-
+          sre-agent containers must set allowPrivilegeEscalation=false,
+          readOnlyRootFilesystem=true, and drop ALL capabilities.
+        pattern:
+          spec:
+            template:
+              spec:
+                securityContext:
+                  runAsNonRoot: true
+                containers:
+                  - securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop:
+                          - ALL
+    - name: require-resource-limits
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+              names:
+                - sre-agent
+      validate:
+        message: sre-agent containers must define CPU and memory limits.
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  - resources:
+                      limits:
+                        cpu: "?*"
+                        memory: "?*"

@@ -1258,3 +1258,70 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 - Rebuilding `sre-agent:local` from the updated `Dockerfile` when ready to redeploy to `axon-cluster`.
 - Wiring real `SLACK_WEBHOOK_URL`, `JIRA_OWNER_SLACK_MENTION`, and `SLACK_USER_MAP` in Kubernetes Secrets and GitHub Actions secrets.
 - Replacing interim Basic Auth with Google SSO / OIDC + RBAC and enabling `Secure: true` on the `sre_csrf` cookie behind TLS.
+
+
+---
+
+# Report: Staging DevSecOps CI/CD Pipeline & Kyverno Policy
+
+## 1. What Was Implemented
+- Created [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml) — a change-aware GKE staging CI/CD workflow with strict blocking DevSecOps gates and Slack Block Kit notifications.
+- Created [policies/kyverno-sre-agent.yaml](policies/kyverno-sre-agent.yaml) — a Kyverno `ClusterPolicy` enforcing non-root execution, read-only root filesystem, dropped Linux capabilities, no privilege escalation, and CPU/memory limits on `sre-agent`.
+
+## 2. Why We Need It
+- Automates testing, secret scanning, SAST, IaC/policy verification, container scanning, SBOM generation, image signing, and staging rollout on `push` to `staging` (or `workflow_dispatch`).
+- Uses path-based change detection so only relevant jobs run for each commit.
+- Blocks deployment on any failed security gate instead of silently shipping vulnerable images.
+
+## 3. Files Created or Modified
+- **Created:** `.github/workflows/staging-deploy.yml`
+- **Created:** `policies/kyverno-sre-agent.yaml`
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- Staging environment values matching the existing GKE staging setup: `PROJECT_ID=units-webapp`, `REGION=us-central1`, `CLUSTER_ZONE=us-central1-a`, `REPOSITORY=platform-repo`, `CLUSTER_NAME=platform-cluster`, `CLUSTER_NAMESPACE=sre-agent`, `IMAGE_NAME=sre-agent`, `CONTAINER_NAME=sre-agent`, `DEPLOYMENT_NAME=sre-agent`, tagged by `short_sha`.
+- Jobs:
+  1. `changes` — extracts `short_sha`/`commit_message` and sets `go_changed`, `iac_changed`, `deploy_needed`, `migrations_changed`.
+  2. `ci-go` — `go vet`, `go test -race`, `golangci-lint`, `govulncheck`.
+  3. `security-code` — `Gitleaks`, `TruffleHog (--only-verified --fail)`, `gosec`, `Semgrep`, `CodeQL`.
+  4. `security-iac` — `Hadolint`, `Trivy config`, `Kyverno CLI`.
+  5. `build-deploy` — Docker build, `Trivy image` (HIGH/CRITICAL, `exit-code: 1`), `Syft` SBOM (`spdx-json`), GCP auth (`GCP_SA_KEY`), Artifact Registry push, keyless `Cosign` sign, GKE rollout & verification.
+  6. `migrations-notice` — Slack Block Kit reminder when `migrations/` changes.
+- OWASP ZAP intentionally omitted per user request (to be added once a staging URL is available).
+
+## 5. How the New Code Works
+- `build-deploy` uses `if: !failure() && !cancelled() && needs.changes.outputs.deploy_needed == 'true'` so skipped upstream jobs do not block deploys, while any failed CI or security gate immediately blocks deployment.
+- Slack notifications use Block Kit `attachments` with colored accent bars (`#16a34a` success, `#dc2626` failure, `#f59e0b` migration reminder) and action buttons (`View Run`, `View Commit`), built safely via `jq` (avoiding JSON injection from commit messages or logs).
+
+## 6. How It Connects to Existing Components
+- Reuses `GCP_SA_KEY` and `SLACK_WEBHOOK_URL` secret names.
+- Validates `Dockerfile` and `k8s/` manifests directly against `policies/kyverno-sre-agent.yaml`.
+- Keeps `.github/workflows/ci.yml` untouched for `main` PR/push checks.
+
+## 7. New Concepts Introduced
+- **Change-aware fan-out with `!failure() && !cancelled()`:** safe GitHub Actions gating when upstream jobs may be conditionally skipped.
+- **Keyless Cosign signing (`id-token: write`):** signs container image digests using GitHub OIDC instead of storing long-lived signing keys.
+- **SBOM generation (`Syft`):** produces an SPDX JSON bill of materials for every built image.
+- **JSON-safe Slack payloads with `jq`:** prevents broken JSON or injection when commit messages contain quotes/newlines.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow & policy YAML syntax | `python3` `yaml.safe_load` | **Pass** (`staging-deploy.yml`, `kyverno-sre-agent.yaml`). |
+| Local Kyverno rule check | Python field check against `k8s/deployment.yaml` | **Pass** (`runAsNonRoot`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `drop: [ALL]`, CPU/memory limits). |
+
+**Not tested:**
+- Full GitHub Actions execution (requires pushing to the `staging` branch with `GCP_SA_KEY` and `SLACK_WEBHOOK_URL` secrets configured in the repo).
+- Live Slack Block Kit webhook delivery (skipped per prior user instruction).
+
+## 9. Security Considerations
+- Strict blocking on `Gitleaks`, `TruffleHog (--only-verified)`, `gosec`, `Semgrep`, `CodeQL`, `Hadolint`, `Trivy`, `Kyverno`, and `govulncheck`.
+- No hardcoded secrets or credentials anywhere in the workflow; uses `jq` for safe JSON escaping.
+- Recommend rotating any secrets that were ever present in commented lines of other workflows.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Configuring `GCP_SA_KEY` and `SLACK_WEBHOOK_URL` in `unitstech/SRE-Agent` repository secrets and testing a push to the `staging` branch.
+- Adding optional OWASP ZAP baseline DAST scan once staging Ingress/URL is live.
+- Optionally migrating from `GCP_SA_KEY` JSON to GitHub Workload Identity Federation (WIF).

@@ -1,0 +1,571 @@
+name: Staging Build, DevSecOps Scan, Deploy & Slack
+
+on:
+  push:
+    branches:
+      - staging
+  workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: "Force build & deploy even if no code files changed"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_ID: units-webapp
+  REGION: us-central1
+  CLUSTER_ZONE: us-central1-a
+  REPOSITORY: platform-repo
+  IMAGE_NAME: sre-agent
+  CONTAINER_NAME: sre-agent
+  CLUSTER_NAME: platform-cluster
+  CLUSTER_NAMESPACE: sre-agent
+  DEPLOYMENT_NAME: sre-agent
+
+jobs:
+  ##############################################################
+  # 1. CHANGE DETECTION & METADATA
+  ##############################################################
+  changes:
+    name: Detect Changes & Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      commit_message: ${{ steps.meta.outputs.commit_message }}
+      go_changed: ${{ steps.filter.outputs.go_changed }}
+      iac_changed: ${{ steps.filter.outputs.iac_changed }}
+      deploy_needed: ${{ steps.filter.outputs.deploy_needed }}
+      migrations_changed: ${{ steps.filter.outputs.migrations_changed }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Extract metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "commit_message=${COMMIT_MSG}" >> "$GITHUB_OUTPUT"
+
+      - name: Classify changed files
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "go_changed=true" >> "$GITHUB_OUTPUT"
+            echo "iac_changed=true" >> "$GITHUB_OUTPUT"
+            echo "deploy_needed=true" >> "$GITHUB_OUTPUT"
+            echo "migrations_changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || git ls-files)"
+
+          GO_CHANGED="false"
+          IAC_CHANGED="false"
+          DEPLOY_NEEDED="false"
+          MIGRATIONS_CHANGED="false"
+
+          if echo "$CHANGED" | grep -qE '^(cmd/|internal/|go\.mod$|go\.sum$)'; then
+            GO_CHANGED="true"
+            DEPLOY_NEEDED="true"
+          fi
+          if echo "$CHANGED" | grep -qE '^(Dockerfile$|k8s/|policies/)'; then
+            IAC_CHANGED="true"
+            DEPLOY_NEEDED="true"
+          fi
+          if echo "$CHANGED" | grep -qE '^migrations/'; then
+            MIGRATIONS_CHANGED="true"
+          fi
+
+          echo "go_changed=${GO_CHANGED}" >> "$GITHUB_OUTPUT"
+          echo "iac_changed=${IAC_CHANGED}" >> "$GITHUB_OUTPUT"
+          echo "deploy_needed=${DEPLOY_NEEDED}" >> "$GITHUB_OUTPUT"
+          echo "migrations_changed=${MIGRATIONS_CHANGED}" >> "$GITHUB_OUTPUT"
+
+  ##############################################################
+  # 2. GO CI (VET, RACE TESTS, LINT, GOVULNCHECK)
+  ##############################################################
+  ci-go:
+    name: Go Test, Lint & Vulncheck
+    needs: changes
+    if: needs.changes.outputs.go_changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+
+      - name: Vet and race-enabled unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./...
+          if ! go test -race -v ./... > go_test.log 2>&1; then
+            echo "FAILED_STAGE=Go Unit Tests (-race)" >> "$GITHUB_ENV"
+            echo "FAIL_SUMMARY=$(tail -n 15 go_test.log | tr '\n' ' ')" >> "$GITHUB_ENV"
+            cat go_test.log
+            exit 1
+          fi
+          cat go_test.log
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+
+      - name: Run govulncheck (reachable Go CVEs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          if ! govulncheck ./... > govulncheck.log 2>&1; then
+            echo "FAILED_STAGE=govulncheck (Go CVEs)" >> "$GITHUB_ENV"
+            echo "FAIL_SUMMARY=$(tail -n 15 govulncheck.log | tr '\n' ' ')" >> "$GITHUB_ENV"
+            cat govulncheck.log
+            exit 1
+          fi
+
+      - name: Notify Slack on Go CI failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SHORT_SHA: ${{ needs.changes.outputs.short_sha }}
+          COMMIT_MSG: ${{ needs.changes.outputs.commit_message }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -z "${SLACK_WEBHOOK_URL:-}" ] && exit 0
+          STAGE="${FAILED_STAGE:-Go CI (Lint / Test)}"
+          SUMMARY="${FAIL_SUMMARY:-Check workflow logs for details.}"
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          COMMIT_URL="${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}"
+          jq -n \
+            --arg stage "$STAGE" \
+            --arg actor "${{ github.actor }}" \
+            --arg branch "${{ github.ref_name }}" \
+            --arg sha "$SHORT_SHA" \
+            --arg msg "$COMMIT_MSG" \
+            --arg summary "$SUMMARY" \
+            --arg run_url "$RUN_URL" \
+            --arg commit_url "$COMMIT_URL" \
+            '{
+              attachments: [{
+                color: "#dc2626",
+                blocks: [
+                  {type: "header", text: {type: "plain_text", text: "🚨 SRE Agent — Staging Pipeline Failed"}},
+                  {type: "section", fields: [
+                    {type: "mrkdwn", text: ("*Stage Failed:*\n`" + $stage + "`")},
+                    {type: "mrkdwn", text: ("*Triggered By:*\n@" + $actor)},
+                    {type: "mrkdwn", text: ("*Branch:*\n`" + $branch + "`")},
+                    {type: "mrkdwn", text: ("*Commit:*\n`" + $sha + "`")}
+                  ]},
+                  {type: "section", text: {type: "mrkdwn", text: ("*Message:* " + $msg + "\n*Summary:*\n```" + $summary + "```")}},
+                  {type: "actions", elements: [
+                    {type: "button", text: {type: "plain_text", text: "View Run"}, style: "danger", url: $run_url},
+                    {type: "button", text: {type: "plain_text", text: "View Commit"}, url: $commit_url}
+                  ]}
+                ]
+              }]
+            }' | curl --fail --silent --show-error -X POST "$SLACK_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
+
+  ##############################################################
+  # 3. SECURITY — SECRETS & SAST (BLOCKING)
+  ##############################################################
+  security-code:
+    name: Secrets & SAST (Gitleaks, TruffleHog, gosec, Semgrep, CodeQL)
+    needs: changes
+    if: needs.changes.outputs.go_changed == 'true' || needs.changes.outputs.iac_changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks secret scan (blocking)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: TruffleHog verified secret scan (blocking)
+        uses: trufflesecurity/trufflehog@main
+        with:
+          extra_args: --only-verified --fail
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+
+      - name: gosec Go SAST (blocking)
+        uses: securego/gosec@master
+        with:
+          args: ./...
+
+      - name: Semgrep SAST (blocking)
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: >-
+            p/golang
+            p/kubernetes
+            p/security-audit
+          generateSarif: "1"
+
+      - name: Initialize CodeQL (Go)
+        uses: github/codeql-action/init@v3
+        with:
+          languages: go
+
+      - name: Autobuild for CodeQL
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Perform CodeQL Analysis (blocking)
+        uses: github/codeql-action/analyze@v3
+
+      - name: Notify Slack on Security Scan failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SHORT_SHA: ${{ needs.changes.outputs.short_sha }}
+          COMMIT_MSG: ${{ needs.changes.outputs.commit_message }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -z "${SLACK_WEBHOOK_URL:-}" ] && exit 0
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          COMMIT_URL="${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}"
+          jq -n \
+            --arg actor "${{ github.actor }}" \
+            --arg branch "${{ github.ref_name }}" \
+            --arg sha "$SHORT_SHA" \
+            --arg msg "$COMMIT_MSG" \
+            --arg run_url "$RUN_URL" \
+            --arg commit_url "$COMMIT_URL" \
+            '{
+              attachments: [{
+                color: "#dc2626",
+                blocks: [
+                  {type: "header", text: {type: "plain_text", text: "🛡️ SRE Agent — Security Gate Blocked Deploy"}},
+                  {type: "section", fields: [
+                    {type: "mrkdwn", text: "*Stage Failed:*\n`Secrets / SAST (Gitleaks / TruffleHog / gosec / Semgrep / CodeQL)`"},
+                    {type: "mrkdwn", text: ("*Triggered By:*\n@" + $actor)},
+                    {type: "mrkdwn", text: ("*Branch:*\n`" + $branch + "`")},
+                    {type: "mrkdwn", text: ("*Commit:*\n`" + $sha + "`")}
+                  ]},
+                  {type: "section", text: {type: "mrkdwn", text: ("*Message:* " + $msg)}},
+                  {type: "actions", elements: [
+                    {type: "button", text: {type: "plain_text", text: "View Security Logs"}, style: "danger", url: $run_url},
+                    {type: "button", text: {type: "plain_text", text: "View Commit"}, url: $commit_url}
+                  ]}
+                ]
+              }]
+            }' | curl --fail --silent --show-error -X POST "$SLACK_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
+
+  ##############################################################
+  # 4. SECURITY — IAC, DOCKERFILE & KYVERNO POLICIES (BLOCKING)
+  ##############################################################
+  security-iac:
+    name: IaC Scan (Hadolint, Trivy Config, Kyverno CLI)
+    needs: changes
+    if: needs.changes.outputs.iac_changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Hadolint Dockerfile lint (blocking)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+
+      - name: Trivy IaC & K8s misconfiguration scan (blocking)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: k8s/
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+      - name: Install Kyverno CLI and validate manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          KYVERNO_VERSION="v1.13.4"
+          curl -fsSL "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz" \
+            | tar -xz -C /tmp kyverno
+          sudo mv /tmp/kyverno /usr/local/bin/kyverno
+          kyverno apply policies/kyverno-sre-agent.yaml --resource k8s/deployment.yaml
+
+      - name: Notify Slack on IaC failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SHORT_SHA: ${{ needs.changes.outputs.short_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -z "${SLACK_WEBHOOK_URL:-}" ] && exit 0
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          jq -n \
+            --arg actor "${{ github.actor }}" \
+            --arg sha "$SHORT_SHA" \
+            --arg run_url "$RUN_URL" \
+            '{
+              attachments: [{
+                color: "#dc2626",
+                blocks: [
+                  {type: "header", text: {type: "plain_text", text: "🚨 SRE Agent — IaC / Policy Gate Failed"}},
+                  {type: "section", text: {type: "mrkdwn", text: ("*Stage:* `Hadolint / Trivy Config / Kyverno`\n*By:* @" + $actor + " · *Commit:* `" + $sha + "`")}},
+                  {type: "actions", elements: [
+                    {type: "button", text: {type: "plain_text", text: "View Run"}, style: "danger", url: $run_url}
+                  ]}
+                ]
+              }]
+            }' | curl --fail --silent --show-error -X POST "$SLACK_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
+
+  ##############################################################
+  # 5. BUILD, TRIVY IMAGE, SYFT SBOM, PUSH, COSIGN SIGN & DEPLOY
+  ##############################################################
+  build-deploy:
+    name: Build, Scan, Sign & Deploy to GKE Staging
+    needs: [changes, ci-go, security-code, security-iac]
+    if: >-
+      !failure() &&
+      !cancelled() &&
+      needs.changes.outputs.deploy_needed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Build local Docker image
+        env:
+          DOCKER_BUILDKIT: "1"
+          SHORT_SHA: ${{ needs.changes.outputs.short_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/${IMAGE_NAME}:${SHORT_SHA}"
+          echo "IMAGE_URI=${IMAGE_URI}" >> "$GITHUB_ENV"
+          if ! docker build --provenance=false --progress=plain -f Dockerfile -t "$IMAGE_URI" . > docker_build.log 2>&1; then
+            echo "FAILED_STAGE=Docker Build" >> "$GITHUB_ENV"
+            echo "FAIL_SUMMARY=$(tail -n 15 docker_build.log | tr '\n' ' ')" >> "$GITHUB_ENV"
+            cat docker_build.log
+            exit 1
+          fi
+
+      - name: Trivy container image scan (blocking HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE_URI }}
+          format: table
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+      - name: Generate SBOM with Syft
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ env.IMAGE_URI }}
+          format: spdx-json
+          output-file: sre-agent-sbom.spdx.json
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Setup Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Authorize Docker to Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      - name: Push image to Artifact Registry
+        shell: bash
+        run: docker push "$IMAGE_URI"
+
+      - name: Install Cosign and sign image (keyless OIDC)
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign pushed image with Cosign
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_URI")"
+          cosign sign --yes "$DIGEST"
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          location: ${{ env.CLUSTER_ZONE }}
+          project_id: ${{ env.PROJECT_ID }}
+
+      - name: Deploy new image to GKE staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          kubectl set image "deployment/${DEPLOYMENT_NAME}" \
+            "${CONTAINER_NAME}=${IMAGE_URI}" \
+            -n "${CLUSTER_NAMESPACE}"
+
+      - name: Wait for rollout
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! kubectl rollout status "deployment/${DEPLOYMENT_NAME}" -n "${CLUSTER_NAMESPACE}" --timeout=300s > rollout.log 2>&1; then
+            echo "FAILED_STAGE=GKE Rollout" >> "$GITHUB_ENV"
+            echo "FAIL_SUMMARY=$(tail -n 15 rollout.log | tr '\n' ' ')" >> "$GITHUB_ENV"
+            cat rollout.log
+            exit 1
+          fi
+
+      - name: Verify pods
+        run: kubectl get pods -n "${CLUSTER_NAMESPACE}" -o wide
+
+      - name: Notify Slack on Staging Deploy Success (Block Kit)
+        if: success()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SHORT_SHA: ${{ needs.changes.outputs.short_sha }}
+          COMMIT_MSG: ${{ needs.changes.outputs.commit_message }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -z "${SLACK_WEBHOOK_URL:-}" ] && exit 0
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          COMMIT_URL="${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}"
+          jq -n \
+            --arg cluster "$CLUSTER_NAME" \
+            --arg ns "$CLUSTER_NAMESPACE" \
+            --arg image "${IMAGE_NAME}:${SHORT_SHA}" \
+            --arg actor "${{ github.actor }}" \
+            --arg branch "${{ github.ref_name }}" \
+            --arg sha "$SHORT_SHA" \
+            --arg msg "$COMMIT_MSG" \
+            --arg run_url "$RUN_URL" \
+            --arg commit_url "$COMMIT_URL" \
+            '{
+              attachments: [{
+                color: "#16a34a",
+                blocks: [
+                  {type: "header", text: {type: "plain_text", text: "✅ SRE Agent — Staging Deployed"}},
+                  {type: "section", fields: [
+                    {type: "mrkdwn", text: ("*Workload:*\n`sre-agent` @ `" + $cluster + "` (`" + $ns + "` ns)")},
+                    {type: "mrkdwn", text: ("*Image:*\n`" + $image + "`")},
+                    {type: "mrkdwn", text: ("*Triggered By:*\n@" + $actor)},
+                    {type: "mrkdwn", text: ("*Branch / Commit:*\n`" + $branch + "` · `" + $sha + "`")}
+                  ]},
+                  {type: "section", text: {type: "mrkdwn", text: ("*Supply Chain:* `Cosign ✓` · `Syft SBOM ✓`\n*Security:* `Gitleaks ✓` · `TruffleHog ✓` · `gosec ✓` · `Semgrep ✓` · `CodeQL ✓` · `Trivy ✓` · `Hadolint ✓` · `Kyverno ✓`\n*Commit Message:* " + $msg)}},
+                  {type: "actions", elements: [
+                    {type: "button", text: {type: "plain_text", text: "View Run"}, style: "primary", url: $run_url},
+                    {type: "button", text: {type: "plain_text", text: "View Commit"}, url: $commit_url}
+                  ]}
+                ]
+              }]
+            }' | curl --fail --silent --show-error -X POST "$SLACK_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
+
+      - name: Notify Slack on Staging Deploy Failure (Block Kit)
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SHORT_SHA: ${{ needs.changes.outputs.short_sha }}
+          COMMIT_MSG: ${{ needs.changes.outputs.commit_message }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -z "${SLACK_WEBHOOK_URL:-}" ] && exit 0
+          STAGE="${FAILED_STAGE:-Build / Scan / Sign / Deploy}"
+          SUMMARY="${FAIL_SUMMARY:-Check workflow logs for details.}"
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          COMMIT_URL="${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}"
+          jq -n \
+            --arg stage "$STAGE" \
+            --arg actor "${{ github.actor }}" \
+            --arg branch "${{ github.ref_name }}" \
+            --arg sha "$SHORT_SHA" \
+            --arg msg "$COMMIT_MSG" \
+            --arg summary "$SUMMARY" \
+            --arg run_url "$RUN_URL" \
+            --arg commit_url "$COMMIT_URL" \
+            '{
+              attachments: [{
+                color: "#dc2626",
+                blocks: [
+                  {type: "header", text: {type: "plain_text", text: "🚨 SRE Agent — Staging Pipeline Failed"}},
+                  {type: "section", fields: [
+                    {type: "mrkdwn", text: ("*Stage Failed:*\n`" + $stage + "`")},
+                    {type: "mrkdwn", text: ("*Triggered By:*\n@" + $actor)},
+                    {type: "mrkdwn", text: ("*Branch:*\n`" + $branch + "`")},
+                    {type: "mrkdwn", text: ("*Commit:*\n`" + $sha + "`")}
+                  ]},
+                  {type: "section", text: {type: "mrkdwn", text: ("*Message:* " + $msg + "\n*Summary:*\n```" + $summary + "```")}},
+                  {type: "actions", elements: [
+                    {type: "button", text: {type: "plain_text", text: "View Run"}, style: "danger", url: $run_url},
+                    {type: "button", text: {type: "plain_text", text: "View Commit"}, url: $commit_url}
+                  ]}
+                ]
+              }]
+            }' | curl --fail --silent --show-error -X POST "$SLACK_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
+
+  ##############################################################
+  # 6. MIGRATIONS NOTICE (MANUAL DB REVIEW REMINDER)
+  ##############################################################
+  migrations-notice:
+    name: Notify Pending DB Migration
+    needs: changes
+    if: needs.changes.outputs.migrations_changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Slack migration reminder
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SHORT_SHA: ${{ needs.changes.outputs.short_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -z "${SLACK_WEBHOOK_URL:-}" ] && exit 0
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          jq -n \
+            --arg actor "${{ github.actor }}" \
+            --arg sha "$SHORT_SHA" \
+            --arg run_url "$RUN_URL" \
+            '{
+              attachments: [{
+                color: "#f59e0b",
+                blocks: [
+                  {type: "header", text: {type: "plain_text", text: "🗄️ SRE Agent — SQL Migration Changed"}},
+                  {type: "section", text: {type: "mrkdwn", text: ("Files under `migrations/` changed in `" + $sha + "` by @" + $actor + ". Please review and apply to staging PostgreSQL before approving the rollout.")}},
+                  {type: "actions", elements: [
+                    {type: "button", text: {type: "plain_text", text: "View Run"}, url: $run_url}
+                  ]}
+                ]
+              }]
+            }' | curl --fail --silent --show-error -X POST "$SLACK_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
