@@ -266,11 +266,14 @@ const CORBEL_STYLE = `
 .cb[data-theme="dark"] .cb-dock-bubble{
   background:rgba(148,163,184,.22);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(148,163,184,.24),0 6px 14px -6px rgba(0,0,0,.45)}
-.cb-dock-btn{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;opacity:.68;touch-action:manipulation;transition:opacity .2s,transform .18s cubic-bezier(.3,1.6,.5,1)}
+.cb-dock-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;height:40px;min-width:40px;padding:0 11px;border-radius:999px;opacity:.72;touch-action:manipulation;transition:opacity .2s,transform .18s cubic-bezier(.3,1.6,.5,1)}
 .cb-dock-btn[aria-current="page"]{opacity:1}
-.cb-dock-btn:active{transform:scale(.94)}
-@media (hover:hover){.cb-dock-btn:hover{opacity:1}}
-.cb-dock-btn svg{position:relative;z-index:1}
+.cb-dock-btn:active{transform:scale(.95)}
+.cb-dock-btn svg{position:relative;z-index:1;flex:none}
+.cb-dock-label{position:relative;z-index:1;display:inline-block;max-width:0;opacity:0;overflow:hidden;white-space:nowrap;font-size:13px;font-weight:600;letter-spacing:-.01em;margin-left:0;transition:max-width .24s cubic-bezier(.2,0,0,1),opacity .18s ease,margin-left .24s cubic-bezier(.2,0,0,1)}
+.cb-dock-btn:focus-visible .cb-dock-label{max-width:96px;opacity:1;margin-left:7px}
+@media (hover:hover){.cb-dock-btn:hover{opacity:1}.cb-dock-btn:hover .cb-dock-label{max-width:96px;opacity:1;margin-left:7px}}
+@media (max-width:639.98px){.cb-dock-label{display:none!important}}
 .cb-row{transition:background-color .15s}
 @media (hover:hover){.cb-row:hover{background:var(--cb-surface-2)}}
 .cb-scroll{scrollbar-width:thin;scrollbar-color:var(--cb-line-2) transparent}
@@ -701,7 +704,6 @@ export default function CorbelSREDashboard() {
                       onClick={() => setView(n.id)}
                       aria-current={on ? "page" : undefined}
                       aria-label={n.label}
-                      title={n.label}
                       className="cb-dock-btn"
                     >
                       {on && (
@@ -713,8 +715,9 @@ export default function CorbelSREDashboard() {
                         />
                       )}
                       <n.icon size={18} />
+                      <span className="cb-dock-label">{n.label}</span>
                       {n.count ? (
-                        <span className="absolute right-0 top-0 z-[2] h-[18px] min-w-[18px] rounded-full bg-[#ea580c] px-[5px] text-center font-mono text-[10.5px] font-bold leading-[18px] text-white tabular-nums shadow-sm">
+                        <span className="relative z-[2] ml-1.5 h-[18px] min-w-[18px] rounded-full bg-[#ea580c] px-[5px] text-center font-mono text-[10.5px] font-bold leading-[18px] text-white tabular-nums shadow-sm">
                           {n.count}
                         </span>
                       ) : null}
@@ -726,10 +729,10 @@ export default function CorbelSREDashboard() {
                   type="button"
                   onClick={(e) => setThemeTo(theme === "dark" ? "light" : "dark", e.currentTarget)}
                   aria-label="Toggle theme"
-                  title="Toggle theme"
                   className="cb-dock-btn"
                 >
                   {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+                  <span className="cb-dock-label">{theme === "dark" ? "Light" : "Dark"}</span>
                 </button>
               </motion.nav>
             </div>
