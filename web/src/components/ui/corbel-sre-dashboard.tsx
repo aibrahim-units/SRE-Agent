@@ -521,22 +521,35 @@ export default function CorbelSREDashboard() {
 
   const loadData = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true);
+    const minSpin = manual ? new Promise((r) => window.setTimeout(r, 550)) : Promise.resolve();
     try {
       const [sRes, rRes, lRes] = await Promise.all([
-        fetch("/api/session", { credentials: "same-origin" }),
-        fetch("/api/recommendations", { credentials: "same-origin" }),
-        fetch("/api/logs", { credentials: "same-origin" }),
+        fetch("/api/session", { credentials: "same-origin", cache: "no-store" }),
+        fetch("/api/recommendations", { credentials: "same-origin", cache: "no-store" }),
+        fetch("/api/logs", { credentials: "same-origin", cache: "no-store" }),
       ]);
       if (sRes.ok) setSession((await sRes.json()) as SessionInfo);
+      let count = 0;
       if (rRes.ok) {
         const data = (await rRes.json()) as Recommendation[] | null;
-        setItems(Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? data : [];
+        count = list.length;
+        setItems(list);
       }
       if (lRes.ok) {
         const data = (await lRes.json()) as LogEntry[] | null;
         setLogs(Array.isArray(data) ? data : []);
       }
+      await minSpin;
+      if (manual) {
+        if (!sRes.ok && !rRes.ok && !lRes.ok) {
+          toast("Refresh failed — API returned an error", "err");
+        } else {
+          toast(`Refreshed — ${count} recommendation${count === 1 ? "" : "s"} synced`, "ok");
+        }
+      }
     } catch {
+      await minSpin;
       toast("Failed to reach SRE Agent API", "err");
     } finally {
       setLoading(false);
@@ -758,7 +771,7 @@ export default function CorbelSREDashboard() {
                 {isTicketMode ? <Ticket size={15} /> : <ShieldAlert size={15} />}
                 <span className="hidden sm:inline">{isTicketMode ? "Ticket Mode" : "SRE Mode"}</span>
               </button>
-              <button type="button" onClick={() => void loadData(true)} className="cb-btn px-3" aria-label="Refresh">
+              <button type="button" disabled={refreshing} onClick={() => void loadData(true)} className="cb-btn px-3" aria-label="Refresh" title="Refresh data">
                 <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} />
               </button>
             </div>
