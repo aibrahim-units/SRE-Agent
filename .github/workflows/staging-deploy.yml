@@ -255,6 +255,7 @@ jobs:
         uses: github/codeql-action/analyze@v3
         with:
           upload: false
+          upload-database: false
           output: codeql-results
 
       - name: Upload CodeQL SARIF artifact

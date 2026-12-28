@@ -1892,3 +1892,46 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Creating a dedicated `staging` branch later if you want to separate `main` development from staging deployments.
+
+
+---
+
+# Report: Disable CodeQL Database Upload (`upload-database: false`)
+
+## 1. What Was Implemented
+- Added `upload-database: false` to `github/codeql-action/analyze@v3` in [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml).
+
+## 2. Why We Need It
+- Even with `upload: false`, CodeQL still tried to upload `codeql_databases/go.zip` and exited after 4 retries because GitHub Code Scanning (GHAS) is disabled on the private repo `unitstech/SRE-Agent`.
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml` (+1 line: `upload-database: false`).
+- **Updated:** `LEARNING_REPORT.md` (this report).
+
+## 4. Exact Code Changes
+- Added `upload-database: false` under `Perform CodeQL Analysis`.
+
+## 5. How the New Code Works
+- CodeQL analyzes all Go files, writes `codeql-results/go.sarif`, skips both SARIF and database uploads to the disabled API, and uploads `codeql-sarif` as a workflow artifact with a download button in Slack.
+
+## 6. How It Connects to Existing Components
+- Eliminates the last CodeQL API retry failure in `security-code`.
+
+## 7. New Concepts Introduced
+- Separating local analysis (`upload: false` + `upload-database: false`) from GitHub Code Scanning API uploads.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (verified before push). |
+
+**Not tested:**
+- Re-running the `staging` workflow on GitHub Actions after pushing this fix.
+
+## 9. Security Considerations
+- CodeQL analysis and artifact capture remain intact inside the private repo.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Re-running `staging-deploy.yml` to confirm `security-code` passes cleanly and `build-deploy` rolls out to `platform-cluster`.
