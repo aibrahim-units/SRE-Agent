@@ -64,13 +64,13 @@ const PAD = 14 // canvas bleed around the pill, for shadows and ripples
 
 /* ---------- styles ---------- */
 const NIMBUS_CSS = `
-.nimbus-nav{--n-tint:rgba(255,255,255,.52);--n-fg:#0f172a;--n-fg-soft:rgba(15,23,42,.62);--n-rim:rgba(255,255,255,.85);
+.nimbus-nav{--n-tint:rgba(255,255,255,.58);--n-fg:#0f172a;--n-fg-soft:rgba(15,23,42,.58);--n-rim:rgba(255,255,255,.85);
   position:relative;display:inline-flex;align-items:center;gap:2px;padding:5px;border-radius:999px;isolation:isolate;
   font-family:inherit;-webkit-font-smoothing:antialiased;user-select:none;-webkit-tap-highlight-color:transparent}
-.nimbus-nav[data-tone="dark"]{--n-tint:rgba(15,23,42,.48);--n-fg:#f1f5f9;--n-fg-soft:rgba(241,245,249,.66);--n-rim:rgba(255,255,255,.22)}
+.nimbus-nav[data-tone="dark"]{--n-tint:rgba(30,41,59,.56);--n-fg:#f1f5f9;--n-fg-soft:rgba(241,245,249,.62);--n-rim:rgba(255,255,255,.14)}
 .nimbus-glass{position:absolute;inset:0;border-radius:inherit;z-index:-2;overflow:hidden;background:var(--n-tint);
-  -webkit-backdrop-filter:blur(12px) saturate(1.25) brightness(1.06);backdrop-filter:blur(12px) saturate(1.25) brightness(1.06);
-  box-shadow:inset 0 1px 1px var(--n-rim),inset 0 0 0 1px rgba(148,163,184,.24),0 12px 30px -14px rgba(15,23,42,.38),0 2px 6px rgba(15,23,42,.08)}
+  -webkit-backdrop-filter:blur(14px) saturate(1.1);backdrop-filter:blur(14px) saturate(1.1);
+  box-shadow:inset 0 1px 0 var(--n-rim),inset 0 0 0 1px rgba(148,163,184,.18),0 14px 32px -16px rgba(15,23,42,.42),0 2px 6px rgba(15,23,42,.08)}
 .nimbus-nav[data-refract="on"] .nimbus-glass{-webkit-backdrop-filter:url(#nimbus-refract) blur(2px) saturate(1.25) brightness(1.06);backdrop-filter:url(#nimbus-refract) blur(2px) saturate(1.25) brightness(1.06)}
 .nimbus-water{position:absolute;left:${-PAD}px;top:${-PAD}px;z-index:-1;pointer-events:none}
 .nimbus-nav[data-gl="off"] .nimbus-water{display:none}
@@ -130,26 +130,26 @@ void main(){
  float dp=pillD(p);float dd=dropD(p);
  float h0=H(p);vec3 n=normalize(vec3(h0-H(p+vec2(1.,0.)),h0-H(p+vec2(0.,1.)),1.));
  vec3 V=vec3(0.,0.,1.);
- float spec=pow(max(dot(reflect(-normalize(vec3(-.45,-.8,.85)),n),V),0.),70.);
- float spec2=pow(max(dot(reflect(-normalize(vec3(.6,.75,.7)),n),V),0.),22.)*.3;
- float fres=clamp((1.-n.z)*4.,0.,1.);
- vec3 irid=.5+.5*cos(6.2831*(vec3(0.,.33,.67)+fres*.85+p.x*.0028+uTime*.035));
+ float spec=pow(max(dot(reflect(-normalize(vec3(-.45,-.8,.85)),n),V),0.),64.)*.55;
+ float spec2=pow(max(dot(reflect(-normalize(vec3(.6,.75,.7)),n),V),0.),24.)*.18;
+ float fres=clamp((1.-n.z)*3.2,0.,1.);
+ vec3 neutralRim=mix(vec3(.88,.91,.95),vec3(.62,.68,.76),uDark);
  float pm=smoothstep(1.,-1.,dp);float dm=smoothstep(1.,-1.,dd)*smoothstep(1.,-2.,dp);
- float sh=smoothstep(9.,-9.,dropD(p-vec2(0.,5.)))*(1.-dm)*pm*(.11+.07*uDark);
- vec3 c=vec3(0.,.14,.36)*sh;float a=sh;
- float pa=clamp(pm*(fres*.5+spec*.9+spec2),0.,1.);
- c=mix(vec3(1.),irid,.5*fres)*pa+c*(1.-pa);a=pa+a*(1.-pa);
+ float sh=smoothstep(9.,-9.,dropD(p-vec2(0.,4.)))*(1.-dm)*pm*(.08+.06*uDark);
+ vec3 c=vec3(.04,.07,.12)*sh;float a=sh;
+ float pa=clamp(pm*(fres*.22+spec*.38+spec2),0.,1.);
+ c=mix(vec3(1.),neutralRim,.65)*pa+c*(1.-pa);a=pa+a*(1.-pa);
  float th=lens(dd,11.);
- float cs=caus((p+n.xy*th*18.)*.085,uTime*.9);
- vec3 tint=mix(vec3(.80,.95,1.),vec3(.55,.82,1.),uDark);
- float rim=dm*(1.-smoothstep(0.,8.,-dd));
- float cres=dm*smoothstep(.12,.55,dot(n.xy,normalize(vec2(.55,.85))))*smoothstep(0.,3.,-dd);
- float body=.5+.5*clamp(-n.y*3.,-1.,1.);
- float da=dm*(.26+.14*body)*(1.-.35*uDark);vec3 dc=mix(tint,vec3(1.),body*.6);
- float la=rim*.22;vec3 lc=mix(vec3(0.,.42,.78),vec3(.1,.55,.95),uDark);dc=lc*la+dc*da*(1.-la);da=la+da*(1.-la);
- la=clamp(cres*.7+smoothstep(.6,1.,cs)*.28*th*dm,0.,1.);dc=vec3(1.)*la+dc*(1.-la);da=la+da*(1.-la);
- la=clamp(dm*(spec*1.2+spec2*.5),0.,1.);dc=vec3(1.)*la+dc*(1.-la);da=la+da*(1.-la);
- la=dm*smoothstep(-2.,0.,dd)*.4;dc=mix(vec3(1.),irid,.35)*la+dc*(1.-la);da=la+da*(1.-la);
+ float cs=caus((p+n.xy*th*14.)*.085,uTime*.8);
+ vec3 tint=mix(vec3(.92,.94,.97),vec3(.34,.40,.49),uDark);
+ float rim=dm*(1.-smoothstep(0.,7.,-dd));
+ float cres=dm*smoothstep(.16,.6,dot(n.xy,normalize(vec2(.55,.85))))*smoothstep(0.,3.,-dd);
+ float body=.5+.5*clamp(-n.y*2.6,-1.,1.);
+ float da=dm*(.28+.12*body)*(1.-.15*uDark);vec3 dc=mix(tint,vec3(1.),body*(.38-.22*uDark));
+ float la=rim*.16;vec3 lc=mix(vec3(.45,.52,.62),vec3(.72,.78,.86),uDark);dc=lc*la+dc*da*(1.-la);da=la+da*(1.-la);
+ la=clamp(cres*.36+smoothstep(.65,1.,cs)*.12*th*dm,0.,1.);dc=vec3(1.)*la+dc*(1.-la);da=la+da*(1.-la);
+ la=clamp(dm*(spec*.65+spec2*.3),0.,1.);dc=vec3(1.)*la+dc*(1.-la);da=la+da*(1.-la);
+ la=dm*smoothstep(-2.,0.,dd)*.22;dc=mix(vec3(1.),neutralRim,.5)*la+dc*(1.-la);da=la+da*(1.-la);
  c=dc+c*(1.-da);a=da+a*(1.-da);
  gl_FragColor=vec4(c,a);
 }`
