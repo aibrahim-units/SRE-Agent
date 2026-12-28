@@ -1662,3 +1662,47 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Re-running the `staging` workflow on GitHub Actions to verify `govulncheck`, `Semgrep`, `CodeQL`, and `build-deploy`.
+
+
+---
+
+# Report: Add `actions: read` Permission for CodeQL Analysis
+
+## 1. What Was Implemented
+- Added `actions: read` to the `permissions` block of the `security-code` job in [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml).
+
+## 2. Why We Need It
+- CodeQL completed scanning cleanly, then failed with: `Error: Resource not accessible by integration - https://docs.github.com/rest/actions/workflow-runs#get-a-workflow-run`.
+- `github/codeql-action/analyze@v3` requires `actions: read` to access workflow run metadata.
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml` (+1 line: `actions: read`).
+- **Updated:** `LEARNING_REPORT.md` (this report).
+
+## 4. Exact Code Changes
+- Added `actions: read` under `jobs.security-code.permissions`.
+
+## 5. How the New Code Works
+- Grants `security-code`'s `GITHUB_TOKEN` least-privilege read access to workflow runs, allowing `codeql-action/analyze@v3` to complete without error.
+
+## 6. How It Connects to Existing Components
+- Completes the final step of `security-code` alongside Gitleaks, TruffleHog, gosec, and Semgrep.
+
+## 7. New Concepts Introduced
+- **Least-privilege `GITHUB_TOKEN` permissions:** explicitly adding `actions: read` instead of granting broad write permissions.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (verified before push). |
+
+**Not tested:**
+- Re-running `CodeQL` on GitHub Actions after pushing this fix.
+
+## 9. Security Considerations
+- Uses minimal read-only `actions: read` scope; no elevated privileges added.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Re-running the `staging` workflow on GitHub Actions to verify `CodeQL` and `build-deploy`.
