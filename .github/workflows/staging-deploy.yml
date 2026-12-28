@@ -358,7 +358,7 @@ jobs:
           for f in $CHANGED_K8S; do
             echo "Scanning $f with Trivy..."
             docker run --rm -v "${{ github.workspace }}:/workspace" aquasec/trivy:latest \
-              config --severity HIGH,CRITICAL --exit-code 1 --skip-dirs k8s/k3d "/workspace/${f}"
+              config --severity HIGH,CRITICAL --exit-code 1 --skip-dirs /workspace/k8s/k3d "/workspace/${f}"
           done
 
       - name: Install Kyverno CLI and validate manifests

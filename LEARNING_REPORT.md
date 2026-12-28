@@ -2092,3 +2092,46 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Optional: run full-repo CodeQL/govulncheck on a weekly scheduled cron (`schedule:`) alongside fast diff-based push checks.
+
+
+---
+
+# Report: Fix `--skip-dirs` Path Inside Trivy Docker Container
+
+## 1. What Was Implemented
+- Changed `--skip-dirs k8s/k3d` to `--skip-dirs /workspace/k8s/k3d` in the `Trivy K8s manifest scan` step of [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml).
+
+## 2. Why We Need It
+- On `workflow_dispatch`, Trivy scanned `/workspace/k8s/` inside the container; the relative `--skip-dirs k8s/k3d` did not match the absolute path `/workspace/k8s/k3d`, so dev-only `k3d/postgres.yaml` was scanned and triggered 3 HIGH findings (while all 8 production manifests including `virtualserver.yaml` passed with **0** findings).
+
+## 3. Files Created or Modified
+- **Modified:** `.github/workflows/staging-deploy.yml` (+1/-1 line).
+- **Updated:** `LEARNING_REPORT.md` (this report).
+
+## 4. Exact Code Changes
+- `--skip-dirs k8s/k3d` → `--skip-dirs /workspace/k8s/k3d`.
+
+## 5. How the New Code Works
+- Trivy matches the mounted container path `/workspace/k8s/k3d` and skips it cleanly while scanning all 8 GKE manifests.
+
+## 6. How It Connects to Existing Components
+- Completes the `Dockerfile, K8s & Policy Scan` gate on both `push` and `workflow_dispatch`.
+
+## 7. New Concepts Introduced
+- Matching `--skip-dirs` paths to the container mount path when running scanners via `docker run -v`.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Workflow YAML syntax | `python3` `yaml.safe_load` | **Pass** (verified before push). |
+
+**Not tested:**
+- Re-running `workflow_dispatch` on GitHub Actions after pushing this fix.
+
+## 9. Security Considerations
+- All 8 production GKE manifests (`configmap.yaml`, `deployment.yaml`, `namespace.yaml`, `networkpolicy.yaml`, `rbac.yaml`, `secret.example.yaml`, `service.yaml`, `virtualserver.yaml`) remain strictly scanned and blocking at `HIGH,CRITICAL`.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Re-running `workflow_dispatch` on GitHub Actions to apply `k8s/virtualserver.yaml` and roll out the latest signed image.
