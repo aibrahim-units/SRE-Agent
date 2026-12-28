@@ -15,7 +15,6 @@ import {
   useReducedMotion,
   useTransform,
 } from "motion/react";
-import { LiquidNavbar, type NimbusFx } from "@/components/ui/liquid-glass-navbar";
 import { RobotFaceLogo } from "@/components/ui/robot-face-logo";
 import {
   Check,
@@ -674,59 +673,8 @@ export default function CorbelSREDashboard() {
         <div className="cb-mesh pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true"><i /><i /><i /></div>
 
         <div className="relative mx-auto flex w-full max-w-[100rem] flex-col lg:h-full">
-          {/* Floating Liquid-Glass Pill Dock (left on desktop, bottom on mobile) */}
-          <div className="fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex justify-center lg:absolute lg:inset-x-auto lg:bottom-0 lg:left-5 lg:top-0 lg:items-center">
-            <motion.nav
-              aria-label="Navigation"
-              className="cb-dock-shell relative flex gap-1 rounded-full p-1.5 lg:flex-col lg:p-2"
-              initial={{ opacity: 0, scale: 0.92 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0.45, ease: EXPO }}
-            >
-              {navItems.map((n) => {
-                const on = view === n.id;
-                return (
-                  <button
-                    key={n.id}
-                    type="button"
-                    onClick={() => setView(n.id)}
-                    aria-current={on ? "page" : undefined}
-                    aria-label={n.label}
-                    title={n.label}
-                    className="cb-dock-btn"
-                  >
-                    {on && (
-                      <motion.span
-                        layoutId="sre-dock-glass-bubble"
-                        className="cb-dock-bubble"
-                        transition={{ type: "spring", duration: 0.42, bounce: 0 }}
-                        aria-hidden="true"
-                      />
-                    )}
-                    <n.icon size={18} />
-                    {n.count ? (
-                      <span className="absolute right-0 top-0 z-[2] h-[18px] min-w-[18px] rounded-full bg-[#ea580c] px-[5px] text-center font-mono text-[10.5px] font-bold leading-[18px] text-white tabular-nums shadow-sm">
-                        {n.count}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-              <span className="mx-1 my-2.5 w-px bg-current opacity-15 lg:mx-2.5 lg:my-1 lg:h-px lg:w-auto" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={(e) => setThemeTo(theme === "dark" ? "light" : "dark", e.currentTarget)}
-                aria-label="Toggle theme"
-                title="Toggle theme"
-                className="cb-dock-btn"
-              >
-                {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-              </button>
-            </motion.nav>
-          </div>
-
-          {/* Top Bar */}
-          <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3.5 px-4 pb-3 pt-4 sm:px-6 lg:grid-cols-[auto_1fr_auto] lg:gap-5 lg:pb-4 lg:pl-[104px] lg:pr-7 lg:pt-[22px]">
+          {/* Top Bar with unified frosted-slate glass pill dock */}
+          <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3.5 px-4 pb-3 pt-4 sm:px-6 lg:grid-cols-[auto_1fr_auto] lg:gap-5 lg:px-8 lg:pb-4 lg:pt-[22px]">
             <button type="button" onClick={() => setView("dashboard")} className="inline-flex min-w-0 items-center gap-2.5 text-left" aria-label="Go to Overview">
               <RobotFaceLogo armed={!isTicketMode} />
               <span className="grid min-w-0 leading-[1.2]">
@@ -735,30 +683,55 @@ export default function CorbelSREDashboard() {
               </span>
             </button>
 
-            <div className="hidden justify-self-center lg:block">
-              <LiquidNavbar
-                tone={theme === "dark" ? "dark" : "light"}
-                active={Math.max(0, navItems.findIndex((n) => n.id === view))}
-                onChange={(idx) => {
-                  const target = navItems[idx];
-                  if (target) setView(target.id);
-                }}
-                items={navItems.map((n) => {
-                  const fxMap: Record<View, NimbusFx> = {
-                    dashboard: "glow",
-                    queue: "pop",
-                    logs: "wave",
-                    settings: "spin",
-                  };
-                  const Icon = n.icon;
-                  return {
-                    label: n.label,
-                    icon: <Icon size={16} aria-hidden="true" />,
-                    badge: n.count || undefined,
-                    fx: fxMap[n.id],
-                  };
+            {/* Centered horizontal glass pill dock (fixed bottom on mobile) */}
+            <div className="fixed inset-x-0 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex justify-center lg:static lg:inset-auto lg:justify-self-center">
+              <motion.nav
+                aria-label="Navigation"
+                className="cb-dock-shell relative flex flex-row items-center gap-1 rounded-full p-1.5"
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.4, ease: EXPO }}
+              >
+                {navItems.map((n) => {
+                  const on = view === n.id;
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => setView(n.id)}
+                      aria-current={on ? "page" : undefined}
+                      aria-label={n.label}
+                      title={n.label}
+                      className="cb-dock-btn"
+                    >
+                      {on && (
+                        <motion.span
+                          layoutId="sre-dock-glass-bubble"
+                          className="cb-dock-bubble"
+                          transition={{ type: "spring", duration: 0.42, bounce: 0 }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <n.icon size={18} />
+                      {n.count ? (
+                        <span className="absolute right-0 top-0 z-[2] h-[18px] min-w-[18px] rounded-full bg-[#ea580c] px-[5px] text-center font-mono text-[10.5px] font-bold leading-[18px] text-white tabular-nums shadow-sm">
+                          {n.count}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
                 })}
-              />
+                <span className="mx-1 h-5 w-px bg-current opacity-15" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={(e) => setThemeTo(theme === "dark" ? "light" : "dark", e.currentTarget)}
+                  aria-label="Toggle theme"
+                  title="Toggle theme"
+                  className="cb-dock-btn"
+                >
+                  {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+                </button>
+              </motion.nav>
             </div>
 
             <div className="flex items-center gap-2">
@@ -778,7 +751,7 @@ export default function CorbelSREDashboard() {
           </header>
 
           {/* Main Area */}
-          <main className="cb-scroll min-w-0 flex-1 px-4 pb-[120px] sm:px-6 lg:overflow-y-auto lg:pb-10 lg:pl-[104px] lg:pr-7">
+          <main className="cb-scroll min-w-0 flex-1 px-4 pb-[120px] sm:px-6 lg:overflow-y-auto lg:px-8 lg:pb-10">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
               <motion.h1 key={view} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: [0.2, 0, 0, 1] }} className="text-balance text-[28px] font-semibold leading-[1.1] tracking-[-0.025em] lg:text-[34px]">
                 {titles[view]}
