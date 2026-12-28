@@ -1989,3 +1989,54 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 ## 10. What Remains Unimplemented (Planned Only)
 - Copying `cloudflare-origin-tls-cert` into `sre-agent` namespace and creating the Cloudflare DNS record for `staging-sre-agent.units.sa` → `34.56.149.127`.
 - Wiring `ES_URL=http://elasticsearch.backend.svc.cluster.local:9200`, `LLM_*`, `JIRA_*`, `SLACK_*`, and `UI_USERNAME`/`UI_PASSWORD`.
+
+
+---
+
+# Report: Replace `k8s/ingress.yaml` with F5 `VirtualServer` + `VirtualServerRoute`
+
+## 1. What Was Implemented
+- Removed `k8s/ingress.yaml`.
+- Created [k8s/virtualserver.yaml](k8s/virtualserver.yaml) following the cluster's exact cross-namespace F5 NGINX pattern (`VirtualServer` `staging-sre-agent-vs` in `backend` reusing `cloudflare-origin-tls-cert` → `VirtualServerRoute` `sre-agent-route` in `sre-agent` routing to `sre-agent:8090`).
+- Updated [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml) to apply `k8s/virtualserver.yaml` instead of `k8s/ingress.yaml`.
+
+## 2. Why We Need It
+- Matches the cluster's existing `new-ingress.yaml` convention used by `ai` (`staging-agent-vs`) and `salla-integration` (`salla-gateway-vs`).
+- Avoids copying `cloudflare-origin-tls-cert` into the `sre-agent` namespace.
+
+## 3. Files Created or Modified
+- **Deleted:** `k8s/ingress.yaml`
+- **Created:** `k8s/virtualserver.yaml`
+- **Modified:** `.github/workflows/staging-deploy.yml`
+- **Updated:** `LEARNING_REPORT.md` (this report)
+
+## 4. Exact Code Changes
+- `VirtualServer` in `backend`: `ingressClassName: nginx-f5`, `host: staging-sre-agent.units.sa`, `tls.secret: cloudflare-origin-tls-cert`, `tls.redirect.enable: true`, `routes: [{path: /, route: sre-agent/sre-agent-route}]`.
+- `VirtualServerRoute` in `sre-agent`: upstream `sre-agent:8090` with the same `300s` timeouts and `128k` buffer settings as `ai` and `salla-integration`.
+
+## 5. How the New Code Works
+- Traffic to `https://staging-sre-agent.units.sa` enters `nginx-ingress`, terminates TLS with `backend/cloudflare-origin-tls-cert`, and delegates to `sre-agent/sre-agent-route` → `svc/sre-agent:8090` (permitted by `k8s/networkpolicy.yaml`).
+
+## 6. How It Connects to Existing Components
+- Reuses `cloudflare-origin-tls-cert` in `backend` and aligns with `staging-agent-vs` / `salla-gateway-vs`.
+
+## 7. New Concepts Introduced
+- **F5 `VirtualServer` + `VirtualServerRoute` delegation:** centralizes TLS certificates in one namespace while letting each app namespace own its own upstream/route definition.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Multi-doc YAML syntax | `python3` `yaml.safe_load_all` | **Pass** (verified before push). |
+
+**Not tested:**
+- Live HTTPS access to `https://staging-sre-agent.units.sa` (requires Cloudflare DNS A record → `34.56.149.127`).
+
+## 9. Security Considerations
+- HTTPS redirect is enabled (`redirect.enable: true`), matching `Secure: true` on `sre_csrf`.
+- No TLS secrets need to be duplicated into `sre-agent`.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Adding the Cloudflare DNS A record `staging-sre-agent.units.sa` → `34.56.149.127`.
+- Deleting the old `Ingress` `sre-agent` if previously applied by commit `a086f7c` (`kubectl delete ingress sre-agent -n sre-agent`).

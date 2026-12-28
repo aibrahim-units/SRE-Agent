@@ -471,7 +471,7 @@ jobs:
               -f k8s/configmap.yaml \
               -f k8s/service.yaml \
               -f k8s/networkpolicy.yaml \
-              -f k8s/ingress.yaml \
+              -f k8s/virtualserver.yaml \
               -f k8s/deployment.yaml
             kubectl apply -f k8s/rbac.yaml || echo "Warning: rbac.yaml had partial apply (check if target namespace exists)."
           else

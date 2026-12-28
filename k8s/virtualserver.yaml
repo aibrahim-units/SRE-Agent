@@ -1,0 +1,43 @@
+# Cross-namespace routing matching cluster convention:
+#   VirtualServer in 'backend' (reuses cloudflare-origin-tls-cert)
+#     -> VirtualServerRoute in 'sre-agent' (routes to svc/sre-agent:8090)
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServer
+metadata:
+  name: staging-sre-agent-vs
+  namespace: backend
+spec:
+  ingressClassName: nginx-f5
+  host: staging-sre-agent.units.sa
+  tls:
+    secret: cloudflare-origin-tls-cert
+    redirect:
+      enable: true
+  routes:
+    - path: /
+      route: sre-agent/sre-agent-route
+---
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: sre-agent-route
+  namespace: sre-agent
+spec:
+  host: staging-sre-agent.units.sa
+  upstreams:
+    - name: sre-agent
+      service: sre-agent
+      port: 8090
+      client-max-body-size: "0"
+      connect-timeout: "300s"
+      read-timeout: "300s"
+      send-timeout: "300s"
+      buffering: true
+      buffer-size: "128k"
+      buffers:
+        number: 8
+        size: "128k"
+  subroutes:
+    - path: /
+      action:
+        pass: sre-agent
