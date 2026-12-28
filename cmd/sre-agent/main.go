@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -218,6 +220,24 @@ func main() {
 			log.Printf("csrf token error: %v", err)
 			return
 		}
+
+		distDir := "web/dist"
+		indexPath := filepath.Join(distDir, "index.html")
+		if info, statErr := os.Stat(indexPath); statErr == nil && !info.IsDir() {
+			clean := filepath.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
+			if clean != "/" && !strings.HasPrefix(clean, "/api/") {
+				candidate := filepath.Join(distDir, strings.TrimPrefix(clean, "/"))
+				if strings.HasPrefix(candidate, filepath.Clean(distDir)+string(os.PathSeparator)) {
+					if fi, cErr := os.Stat(candidate); cErr == nil && !fi.IsDir() {
+						http.ServeFile(w, r, candidate)
+						return
+					}
+				}
+			}
+			http.ServeFile(w, r, indexPath)
+			return
+		}
+
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		view := struct {
 			Mode      string
@@ -233,6 +253,21 @@ func main() {
 		if err := homeTemplate.Execute(w, view); err != nil {
 			log.Printf("template render error: %v", err)
 		}
+	})
+
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
+		csrfToken, err := security.EnsureCSRFCookie(w, r)
+		if err != nil {
+			http.Error(w, "failed to initialize session", http.StatusInternalServerError)
+			log.Printf("csrf token error: %v", err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"csrf_token": csrfToken,
+			"mode":       agentMode.Get(),
+			"executor":   executor.Mode(),
+		})
 	})
 
 	mux.HandleFunc("POST /mode", func(w http.ResponseWriter, r *http.Request) {
@@ -251,6 +286,11 @@ func main() {
 			return
 		}
 		log.Printf("AGENT MODE SWITCHED -> %s", agentMode.Get())
+		if r.Header.Get("X-Requested-With") == "fetch" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"mode": agentMode.Get()})
+			return
+		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
 
@@ -308,6 +348,11 @@ func main() {
 			log.Printf("HUMAN DECISION: %s -> %s (cmd=%q)", rec.ID, rec.Status, rec.Command)
 		}
 
+		if r.Header.Get("X-Requested-With") == "fetch" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(rec)
+			return
+		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
 
@@ -340,6 +385,11 @@ func main() {
 		st.SetExecutionResult(id, fmt.Sprintf("Jira ticket created: %s (%s)", ticket.Key, ticket.URL))
 		if err := notifier.NotifyTicketCreated(target, ticket, ownerMention); err != nil {
 			log.Printf("slack notify error for %s: %v", ticket.Key, err)
+		}
+		if r.Header.Get("X-Requested-With") == "fetch" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(ticket)
+			return
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})

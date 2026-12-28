@@ -90,10 +90,10 @@ jobs:
           CHANGED_GO_DIRS=""
           CHANGED_K8S_FILES=""
 
-          if echo "$CHANGED" | grep -qE '^(cmd/|internal/|go\.mod$|go\.sum$|Dockerfile$)'; then
+          if echo "$CHANGED" | grep -qE '^(cmd/|internal/|go\.mod$|go\.sum$|Dockerfile$|web/)'; then
             GO_CHANGED="true"
             DEPLOY_NEEDED="true"
-            if echo "$CHANGED" | grep -qE '^(go\.mod$|go\.sum$|Dockerfile$)'; then
+            if echo "$CHANGED" | grep -qE '^(go\.mod$|go\.sum$|Dockerfile$|web/)'; then
               CHANGED_GO_DIRS="./..."
             else
               CHANGED_GO_DIRS="$(echo "$CHANGED" | grep -E '\.go$' | xargs -r -n1 dirname | sort -u | sed 's|^|./|' | tr '\n' ' ' | xargs || true)"

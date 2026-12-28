@@ -2180,3 +2180,72 @@ Running `docker compose up --build` initializes PostgreSQL with `migrations/001_
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Re-running `workflow_dispatch` to complete `virtualserver.yaml` apply and verify the green Slack card.
+
+
+---
+
+# Report: React + Tailwind CSS + shadcn/ui Dashboard (`web/`)
+
+## 1. What Was Implemented
+- Created a complete **`web/`** frontend using **Vite 5 + React 18 + TypeScript + Tailwind CSS v3 + shadcn/ui** components (`Button`, `Badge`, `Card`, `Input`) with `lucide-react` icons.
+- Built a full SRE Dashboard in [web/src/App.tsx](web/src/App.tsx):
+  - Sticky header with live status indicator, active mode badge (`Ticket` vs `SRE`), executor badge, Mode Switcher button, 15s auto-refresh toggle, manual refresh, and **dark/light mode toggle** (persisted in `localStorage`).
+  - 4 KPI stats cards (`Total Incidents`, `Pending Review`, `Approved`, `Rejected`).
+  - Tabs switching between **Approval Queue** and **Recent EFK Logs** (`/api/logs`).
+  - Search input + status filter + risk filter.
+  - Recommendation cards with risk/status badges, monospace command block with **one-click Copy**, execution/Jira result callout, and `Approve` (disabled in `ticket` mode), `Reject`, and `Create Jira Ticket` buttons.
+  - Toast notifications and loading skeletons.
+- Updated [cmd/sre-agent/main.go](cmd/sre-agent/main.go) to:
+  - Add **`GET /api/session`** returning `{csrf_token, mode, executor}` and setting `sre_csrf`.
+  - Return JSON instead of `303` redirect when `X-Requested-With: fetch` is sent on `POST /mode`, `/recommendations/{id}/{action}`, and `/recommendations/{id}/jira`.
+  - Serve static files from `web/dist` with path-traversal protection and SPA fallback (falling back to legacy `homeTemplate` if `web/dist` is absent).
+- Updated [Dockerfile](Dockerfile) to a 3-stage build: `node:20-alpine` (builds `web/dist`) → `golang:1.27-alpine` (builds `/sre-agent`) → `gcr.io/distroless/static-debian12:nonroot` (`USER 65532:65532`).
+- Updated [.gitignore](.gitignore) (`web/node_modules/`, `web/dist/`) and [.github/workflows/staging-deploy.yml](.github/workflows/staging-deploy.yml) (`web/` triggers build & deploy).
+
+## 2. Why We Need It
+- Replaces the bare-bones SSR HTML page with a responsive, searchable, dark-mode-ready shadcn/ui dashboard while keeping **one single distroless Go pod** on port `8090` (zero extra Ingress/Service/pod).
+
+## 3. Files Created or Modified
+- **Created:** `web/package.json`, `web/package-lock.json`, `web/vite.config.ts`, `web/tsconfig.json`, `web/tailwind.config.js`, `web/postcss.config.js`, `web/index.html`, `web/src/index.css`, `web/src/lib/utils.ts`, `web/src/main.tsx`, `web/src/App.tsx`, `web/src/components/ui/{button.tsx, badge.tsx, card.tsx, input.tsx}`.
+- **Modified:** `cmd/sre-agent/main.go`, `Dockerfile`, `.gitignore`, `.github/workflows/staging-deploy.yml`.
+- **Updated:** `LEARNING_REPORT.md` (this report).
+
+## 4. Exact Code Changes
+- Added `GET /api/session` and `X-Requested-With: fetch` JSON responses in `cmd/sre-agent/main.go`.
+- Added safe static file serving with `filepath.Clean` + prefix boundary check under `web/dist`.
+- Added Stage 1 `node:20-alpine` build in `Dockerfile` and `COPY --from=web-builder /web/dist /web/dist`.
+- Added `web/` to `go_changed`/`deploy_needed` in `staging-deploy.yml`.
+
+## 5. How the New Code Works
+- Browser loads `https://staging-sre-agent.units.sa` → Go serves `web/dist/index.html` and JS/CSS assets.
+- React fetches `/api/session`, `/api/recommendations`, and `/api/logs` in parallel on mount and every 15s (when `Auto` is active).
+- Button clicks send `application/x-www-form-urlencoded` `POST` requests with `csrf_token` and `X-Requested-With: fetch`, updating state smoothly with toast feedback.
+
+## 6. How It Connects to Existing Components
+- Reuses every existing backend route, CSRF cookie (`Secure: true`, `HttpOnly`, `SameSite=Lax`), guardrail, mode controller, and store.
+- Deployed through the same `k8s/virtualserver.yaml` and `sre-agent:8090` Service.
+
+## 7. New Concepts Introduced
+- **Multi-stage frontend + backend container:** `node` → `go` → `distroless` ships only compiled static assets and the static Go binary with zero Node runtime in production.
+- **shadcn/ui component architecture:** copy-owned Radix + `class-variance-authority` + Tailwind CSS components (`Button`, `Badge`, `Card`, `Input`) using semantic CSS variables for seamless dark/light mode.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Frontend install | `npm --prefix web install` | **Pass** (140 packages). |
+| TypeScript & Vite production build | `npm --prefix web run build` | **Pass** (`dist/index.html`, `20.63 kB` CSS / `193.15 kB` JS, `60.72 kB` gzip). |
+| Go static analysis | `go vet ./...` | **Pass**. |
+| Go unit tests | `go test ./...` | **Pass (8/8 packages)**. |
+
+**Not tested:**
+- Live Docker 3-stage build & staging GKE rollout (will run automatically on push to `main`).
+
+## 9. Security Considerations
+- Path-traversal guard (`filepath.Clean` + `strings.HasPrefix(candidate, filepath.Clean(distDir)+string(os.PathSeparator))`) protects static asset serving.
+- All mutations remain CSRF-protected (`sre_csrf`, `Secure: true`, `HttpOnly`, `SameSite=Lax`).
+- Production container still runs distroless non-root (`USER 65532:65532`) with no Node.js or shell inside.
+
+## 10. What Remains Unimplemented (Planned Only)
+- Wiring real `ES_URL` (`http://elasticsearch.backend.svc.cluster.local:9200`), `LLM_*`, `DATABASE_URL` (`ai/postgres-0:5432`), `JIRA_*`, `SLACK_*`, and `UI_USERNAME`/`UI_PASSWORD` in staging GKE.

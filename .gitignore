@@ -4,6 +4,10 @@
 # Local dev-only k3d manifests (kept locally, never pushed to Git)
 k8s/k3d/
 
+# Frontend build artifacts
+web/node_modules/
+web/dist/
+
 # Secrets (never commit API keys or kubeconfigs!)
 .env
 *.kubeconfig
