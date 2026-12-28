@@ -98,7 +98,7 @@ func (p *PostgresStore) AddIfNew(rec domain.Recommendation) bool {
 		log.Printf("postgres AddIfNew begin error: %v", err)
 		return false
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO recommendations (id, log_id, namespace, pod, issue, suggestion, command, risk, status, execution_result, updated_at)
@@ -136,7 +136,7 @@ func (p *PostgresStore) Decide(id, newStatus string) (domain.Recommendation, err
 	if err != nil {
 		return domain.Recommendation{}, fmt.Errorf("begin decide tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var rec domain.Recommendation
 	err = tx.QueryRow(ctx, `
@@ -181,7 +181,7 @@ func (p *PostgresStore) SetExecutionResult(id, result string) {
 		log.Printf("postgres SetExecutionResult begin error: %v", err)
 		return
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE recommendations
@@ -231,7 +231,7 @@ func (p *PostgresStore) SetMode(ctx context.Context, mode string) error {
 	if err != nil {
 		return fmt.Errorf("begin set mode tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO agent_settings (key, value, updated_at)

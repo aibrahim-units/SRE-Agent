@@ -89,7 +89,7 @@ Only propose safe non-destructive kubectl commands (get, describe, logs, rollout
 	if err != nil {
 		return domain.RecommendationDraft{}, fmt.Errorf("llm request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return domain.RecommendationDraft{}, fmt.Errorf("llm returned HTTP %d", resp.StatusCode)

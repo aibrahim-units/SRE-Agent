@@ -17,6 +17,7 @@ func int32Ptr(v int32) *int32 { return &v }
 
 func TestClientGoExecutor(t *testing.T) {
 	ctx := context.Background()
+	//nolint:staticcheck // NewClientset requires generated applyconfigurations.
 	cs := fake.NewSimpleClientset(
 		&appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{Name: "payments-api", Namespace: "payments"},

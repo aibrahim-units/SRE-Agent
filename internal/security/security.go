@@ -34,6 +34,7 @@ func EnsureCSRFCookie(w http.ResponseWriter, r *http.Request) (string, error) {
 		Value:    tok,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
 	return tok, nil

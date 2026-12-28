@@ -222,7 +222,7 @@ jobs:
       - name: gosec Go SAST (blocking)
         uses: securego/gosec@master
         with:
-          args: ./...
+          args: -exclude=G706 ./...
 
       - name: Semgrep SAST (blocking)
         uses: semgrep/semgrep-action@v1

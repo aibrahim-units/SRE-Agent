@@ -102,7 +102,7 @@ func (j *HTTPJiraClient) CreateTicket(rec domain.Recommendation) (domain.JiraTic
 	if err != nil {
 		return domain.JiraTicket{}, fmt.Errorf("jira request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return domain.JiraTicket{}, fmt.Errorf("jira returned HTTP %d", resp.StatusCode)
