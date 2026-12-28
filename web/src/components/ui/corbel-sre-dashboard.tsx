@@ -344,18 +344,30 @@ function Segmented<T extends string>({ items, value, onChange, label, counts }: 
 }
 
 function StatusPill({ status }: { status: string }) {
+  const tone =
+    status === "approved"
+      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 ring-emerald-500/20"
+      : status === "rejected"
+        ? "bg-rose-500/10 text-rose-700 dark:text-rose-300 ring-rose-500/20"
+        : "bg-amber-500/10 text-amber-700 dark:text-amber-300 ring-amber-500/20";
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] font-semibold capitalize">
-      <span className="h-2 w-2 rounded-full" style={{ background: STATUS_DOT[status] ?? "var(--cb-muted)" }} />
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11.5px] font-medium capitalize ring-1 ring-inset ${tone}`}>
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: STATUS_DOT[status] ?? "var(--cb-muted)" }} aria-hidden="true" />
       {status}
     </span>
   );
 }
 
 function RiskPill({ risk }: { risk: string }) {
+  const tone =
+    risk === "high"
+      ? "bg-rose-500/10 text-rose-700 dark:text-rose-300 ring-rose-500/20"
+      : risk === "medium"
+        ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 ring-amber-500/20"
+        : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 ring-emerald-500/20";
   return (
-    <span className="cb-well inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold capitalize">
-      <span className="h-1.5 w-1.5 rounded-full" style={{ background: RISK_DOT[risk] ?? "var(--cb-muted)" }} />
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11.5px] font-medium capitalize ring-1 ring-inset ${tone}`}>
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: RISK_DOT[risk] ?? "var(--cb-muted)" }} aria-hidden="true" />
       {risk}
     </span>
   );
@@ -850,25 +862,29 @@ export default function CorbelSREDashboard() {
                       </article>
                     </section>
 
-                    {/* Top Pending Queue Preview (full-width after removing gauge) */}
-                    <section className="cb-pane col-span-12 p-5">
-                      <div className="mb-3 flex items-center justify-between gap-2">
-                        <h2 className="text-[15px] font-semibold">Latest Recommendations</h2>
-                        <button type="button" onClick={() => setView("queue")} className="cb-muted text-xs font-semibold hover:underline">
+                    {/* Top Pending Queue Preview (Orders-Table style, full width) */}
+                    <section className="cb-pane col-span-12 overflow-hidden">
+                      <div className="flex items-center justify-between gap-2 border-b border-[var(--cb-line)] px-5 py-3.5">
+                        <div className="flex items-center gap-2.5">
+                          <h2 className="text-[14.5px] font-semibold tracking-[-0.01em]">Latest recommendations</h2>
+                          <span className="cb-well rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums">{items.length}</span>
+                        </div>
+                        <button type="button" onClick={() => setView("queue")} className="cb-muted text-xs font-medium hover:text-[var(--cb-text)] hover:underline">
                           View all
                         </button>
                       </div>
                       <div className="overflow-x-auto">
-                        <table className="w-full border-collapse text-[13.5px]">
+                        <table className="w-full border-collapse text-left text-[13.5px]">
                           <thead>
-                            <tr className="cb-muted text-left text-xs">
-                              <th className="border-b border-[var(--cb-line)] pb-2.5 pr-3 font-semibold">Workload</th>
-                              <th className="border-b border-[var(--cb-line)] px-3 pb-2.5 font-semibold max-sm:hidden">Issue</th>
-                              <th className="border-b border-[var(--cb-line)] px-3 pb-2.5 font-semibold">Risk</th>
-                              <th className="border-b border-[var(--cb-line)] pb-2.5 pl-3 font-semibold">Status</th>
+                            <tr className="cb-muted border-b border-[var(--cb-line)] bg-[var(--cb-surface-2)] text-[11px] uppercase tracking-[0.06em]">
+                              <th className="py-2.5 pl-5 pr-3 font-medium">Workload</th>
+                              <th className="px-3 py-2.5 font-medium max-sm:hidden">Issue</th>
+                              <th className="px-3 py-2.5 font-medium">Risk</th>
+                              <th className="px-3 py-2.5 font-medium">Status</th>
+                              <th className="py-2.5 pl-3 pr-5 text-right font-medium max-md:hidden">Updated</th>
                             </tr>
                           </thead>
-                          <tbody>
+                          <tbody className="divide-y divide-[var(--cb-line)]">
                             {items.slice(0, 6).map((rec) => (
                               <tr
                                 key={rec.id}
@@ -877,15 +893,16 @@ export default function CorbelSREDashboard() {
                                 aria-label={`Inspect ${rec.namespace} ${rec.pod}`}
                                 onClick={() => { setConfirmReject(false); setSelectedId(rec.id); }}
                                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setConfirmReject(false); setSelectedId(rec.id); } }}
-                                className="cb-row cursor-pointer border-b border-[var(--cb-line)] last:border-b-0"
+                                className="cb-row cursor-pointer"
                               >
-                                <td className="py-3 pr-3 font-mono text-xs" translate="no">
-                                  <b className="block font-sans text-[13px] font-semibold">{rec.namespace}</b>
-                                  <span className="cb-faint">{rec.pod}</span>
+                                <td className="py-3 pl-5 pr-3" translate="no">
+                                  <span className="block font-medium tracking-[-0.005em]">{rec.namespace}</span>
+                                  <span className="cb-faint font-mono text-[11.5px]">{rec.pod}</span>
                                 </td>
-                                <td className="max-w-[260px] truncate px-3 py-3 text-[13px] max-sm:hidden">{rec.issue}</td>
+                                <td className="max-w-[380px] truncate px-3 py-3 text-[13px] max-sm:hidden">{rec.issue}</td>
                                 <td className="px-3 py-3"><RiskPill risk={rec.risk} /></td>
-                                <td className="py-3 pl-3"><StatusPill status={rec.status} /></td>
+                                <td className="px-3 py-3"><StatusPill status={rec.status} /></td>
+                                <td className="cb-faint whitespace-nowrap py-3 pl-3 pr-5 text-right font-mono text-[11.5px] tabular-nums max-md:hidden">{formatTime(rec.updated_at)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -958,12 +975,12 @@ export default function CorbelSREDashboard() {
                       <div className="cb-scroll overflow-x-auto">
                         <table className="w-full border-collapse text-[13.5px]">
                           <thead>
-                            <tr className="cb-muted bg-[var(--cb-surface-2)] text-left text-xs">
-                              <th className="border-b border-[var(--cb-line)] py-3 pl-5 pr-3 font-semibold">Namespace / Pod</th>
-                              <th className="border-b border-[var(--cb-line)] px-3 py-3 font-semibold">Issue</th>
-                              <th className="border-b border-[var(--cb-line)] px-3 py-3 font-semibold max-md:hidden">Risk</th>
-                              <th className="border-b border-[var(--cb-line)] px-3 py-3 font-semibold">Status</th>
-                              <th className="border-b border-[var(--cb-line)] py-3 pl-3 pr-5 text-right font-semibold max-sm:hidden">Updated</th>
+                            <tr className="cb-muted border-b border-[var(--cb-line)] bg-[var(--cb-surface-2)] text-left text-[11px] uppercase tracking-[0.06em]">
+                              <th className="py-2.5 pl-5 pr-3 font-medium">Namespace / Pod</th>
+                              <th className="px-3 py-2.5 font-medium">Issue</th>
+                              <th className="px-3 py-2.5 font-medium max-md:hidden">Risk</th>
+                              <th className="px-3 py-2.5 font-medium">Status</th>
+                              <th className="py-2.5 pl-3 pr-5 text-right font-medium max-sm:hidden">Updated</th>
                             </tr>
                           </thead>
                           <tbody>
