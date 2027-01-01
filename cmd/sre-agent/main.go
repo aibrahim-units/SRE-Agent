@@ -218,6 +218,10 @@ func main() {
 
 	go p.Run(ctx)
 
+	uiUser := os.Getenv("UI_USERNAME")
+	uiPass := os.Getenv("UI_PASSWORD")
+	sessions := security.NewSessionManager(uiUser, uiPass)
+
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -273,11 +277,80 @@ func main() {
 			log.Printf("csrf token error: %v", err)
 			return
 		}
+		user, authed := sessions.ValidateRequest(r)
+		if !sessions.Enabled() {
+			authed = true
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"csrf_token": csrfToken,
-			"mode":       agentMode.Get(),
-			"executor":   executor.Mode(),
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"csrf_token":    csrfToken,
+			"auth_required": sessions.Enabled(),
+			"authenticated": authed,
+			"username":      user,
+			"mode":          agentMode.Get(),
+			"executor":      executor.Mode(),
+		})
+	})
+
+	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) {
+		if !security.VerifyCSRFToken(r) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"invalid or missing CSRF token"}`))
+			return
+		}
+		if !sessions.Enabled() {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"authenticated": true})
+			return
+		}
+		var creds struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&creds); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid request body"}`))
+			return
+		}
+		status, retryAfter := sessions.Authenticate(w, r, creds.Username, creds.Password)
+		if status == http.StatusTooManyRequests {
+			security.WriteLockout(w, retryAfter)
+			return
+		}
+		if status != http.StatusOK {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":"invalid username or password"}`))
+			return
+		}
+		csrfToken, err := security.RotateCSRFCookie(w, r)
+		if err != nil {
+			http.Error(w, "failed to rotate csrf token", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"authenticated": true,
+			"username":      creds.Username,
+			"csrf_token":    csrfToken,
+		})
+	})
+
+	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
+		if !security.VerifyCSRFToken(r) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"invalid or missing CSRF token"}`))
+			return
+		}
+		sessions.Logout(w, r)
+		csrfToken, _ := security.RotateCSRFCookie(w, r)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"authenticated": false,
+			"csrf_token":    csrfToken,
 		})
 	})
 
@@ -510,15 +583,13 @@ func main() {
 		}
 	})
 
-	uiUser := os.Getenv("UI_USERNAME")
-	uiPass := os.Getenv("UI_PASSWORD")
-	if uiUser != "" && uiPass != "" {
-		log.Printf("HTTP Basic Auth enabled for Web UI and API (/healthz stays open)")
+	if sessions.Enabled() {
+		log.Printf("Session Login Auth enabled for Web UI and API (/healthz and /webhooks/github-actions exempt)")
 	} else {
-		log.Printf("UI_USERNAME/UI_PASSWORD not set; Basic Auth disabled")
+		log.Printf("UI_USERNAME/UI_PASSWORD not set; Login Auth disabled")
 	}
 
-	handler := security.WithSecurityHeaders(security.WithOptionalBasicAuth(uiUser, uiPass, mux))
+	handler := security.WithSecurityHeaders(sessions.RequireSession(mux))
 	srv := &http.Server{
 		Addr:              ":" + port,
 		Handler:           handler,

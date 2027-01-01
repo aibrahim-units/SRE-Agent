@@ -35,22 +35,26 @@ func EnsureCSRFCookie(w http.ResponseWriter, r *http.Request) (string, error) {
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   true,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 	})
 	return tok, nil
 }
 
-// VerifyCSRFToken checks the hidden form field against the cookie in constant time.
+// VerifyCSRFToken checks the hidden form field or X-CSRF-Token header against
+// the CSRF cookie in constant time.
 func VerifyCSRFToken(r *http.Request) bool {
 	c, err := r.Cookie(CSRFCookieName)
 	if err != nil || c.Value == "" {
 		return false
 	}
-	formTok := r.FormValue("csrf_token")
-	if formTok == "" {
+	tok := r.Header.Get("X-CSRF-Token")
+	if tok == "" {
+		tok = r.FormValue("csrf_token")
+	}
+	if tok == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(formTok)) == 1
+	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(tok)) == 1
 }
 
 // VerifyGitHubSignature validates X-Hub-Signature-256 (sha256=...) when a secret is configured.
@@ -73,6 +77,10 @@ func WithSecurityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
