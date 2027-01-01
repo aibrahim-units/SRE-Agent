@@ -38,7 +38,7 @@ var (
 		{regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{20,}\b`), redactedToken},
 		{regexp.MustCompile(`\bxox[baprs]-[0-9A-Za-z-]{10,}\b`), redactedToken},
 		// Generic key=value / key: value / "key":"value" secret fields
-		{regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|private[_-]?key|jira_api_token|es_api_key|llm_api_key|database_url|slack_webhook_url|github_webhook_secret|ui_password)\b(\s*["']?\s*[:=]\s*["']?)[^\s"',;}]+`), "${1}${2}" + redactedToken},
+		{regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|private[_-]?key|jira_api_token|es_api_key|llm_api_key|database_url|agent_slack_webhook_url|slack_webhook_url|github_webhook_secret|ui_password)\b(\s*["']?\s*[:=]\s*["']?)[^\s"',;}]+`), "${1}${2}" + redactedToken},
 	}
 
 	// Patterns indicating prompt-injection or secret-exfiltration attempts in untrusted input.

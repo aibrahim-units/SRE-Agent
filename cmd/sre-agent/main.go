@@ -152,13 +152,17 @@ func main() {
 
 	slackUserMap := notify.ParseSlackUserMap(os.Getenv("SLACK_USER_MAP"))
 	var notifier notify.Notifier = notify.LogNotifier{UserMap: slackUserMap}
-	if slackURL := os.Getenv("SLACK_WEBHOOK_URL"); slackURL != "" {
+	slackURL := os.Getenv("AGENT_SLACK_WEBHOOK_URL")
+	if slackURL == "" {
+		slackURL = os.Getenv("SLACK_WEBHOOK_URL")
+	}
+	if slackURL != "" {
 		sn := notify.NewSlackWebhookNotifier(slackURL)
 		sn.UserMap = slackUserMap
 		notifier = sn
 		log.Printf("using SlackWebhookNotifier (%d user mapping(s))", len(slackUserMap))
 	} else {
-		log.Printf("SLACK_WEBHOOK_URL not set; using LogNotifier (%d user mapping(s))", len(slackUserMap))
+		log.Printf("AGENT_SLACK_WEBHOOK_URL/SLACK_WEBHOOK_URL not set; using LogNotifier (%d user mapping(s))", len(slackUserMap))
 	}
 	ownerMention := os.Getenv("JIRA_OWNER_SLACK_MENTION")
 	ghWebhookSecret := os.Getenv("GITHUB_WEBHOOK_SECRET")
