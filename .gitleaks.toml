@@ -3,11 +3,8 @@ title = "SRE-Agent gitleaks configuration"
 [extend]
 useDefault = true
 
-[[allowlists]]
+[allowlist]
 description = "Synthetic fake JWT fixture used solely in TestRedactSecrets unit test"
 commits = [
   "6c4d49b63027c71e90ebe01f0fb7173f748427d6",
-]
-paths = [
-  '''^internal/security/redact_test\.go$''',
 ]
