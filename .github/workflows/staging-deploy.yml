@@ -671,3 +671,49 @@ jobs:
                 ]
               }]
             }' | curl --fail --silent --show-error -X POST "$SLACK_WEBHOOK_URL" -H "Content-Type: application/json" --data-binary @-
+
+  ##############################################################
+  # 7. SEND FAILED WORKFLOW LOGS TO SRE AGENT FOR DIAGNOSIS
+  ##############################################################
+  diagnose-failure:
+    name: Send Failure to SRE Agent
+    needs: [ci-go, security-code, security-iac, build-deploy]
+    if: >-
+      always() && (
+        needs.ci-go.result == 'failure' ||
+        needs.security-code.result == 'failure' ||
+        needs.security-iac.result == 'failure' ||
+        needs.build-deploy.result == 'failure'
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: POST signed failure payload to SRE Agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SRE_AGENT_URL: ${{ secrets.SRE_AGENT_URL }}
+          SRE_AGENT_WEBHOOK_SECRET: ${{ secrets.SRE_AGENT_WEBHOOK_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${SRE_AGENT_URL:-}" ] || [ -z "${SRE_AGENT_WEBHOOK_SECRET:-}" ]; then
+            echo "SRE_AGENT_URL or SRE_AGENT_WEBHOOK_SECRET not configured; skipping diagnosis webhook."
+            exit 0
+          fi
+          FAIL_LOGS="$(gh run view "${{ github.run_id }}" --log-failed 2>/dev/null | tail -c 3500 || echo "No failed log output captured.")"
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          PAYLOAD="$(jq -n \
+            --arg repo "${{ github.repository }}" \
+            --arg workflow "${{ github.workflow }}" \
+            --arg actor "${{ github.actor }}" \
+            --arg status "failure" \
+            --arg run_url "$RUN_URL" \
+            --arg logs "$FAIL_LOGS" \
+            '{repo:$repo, workflow:$workflow, actor:$actor, status:$status, run_url:$run_url, logs:$logs}')"
+          SIG="sha256=$(printf '%s' "$PAYLOAD" | openssl dgst -sha256 -hmac "$SRE_AGENT_WEBHOOK_SECRET" | awk '{print $2}')"
+          curl --fail --silent --show-error -X POST "$SRE_AGENT_URL" \
+            -H "Content-Type: application/json" \
+            -H "X-Hub-Signature-256: $SIG" \
+            --data-binary "$PAYLOAD"
