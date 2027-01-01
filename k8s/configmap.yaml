@@ -12,6 +12,8 @@ data:
   POLL_INTERVAL: "30s"
   ES_INDEX: "logs-*"
   # Leave ES_URL / LLM_API_URL empty to run in mock mode.
-  ES_URL: ""
-  LLM_API_URL: ""
-  LLM_MODEL: "gpt-4o-mini"
+  ES_URL: "http://elasticsearch.backend.svc.cluster.local:9200"
+  LLM_API_URL: "https://integrate.api.nvidia.com/v1/chat/completions"
+  LLM_MODEL: "qwen/qwen4-35b-a3b"
+  # Optional Layer-2 LLM safety guard (leave empty to disable).
+  LLM_GUARD_MODEL: "poolside/laguna-xs-2.1"

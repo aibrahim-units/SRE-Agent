@@ -123,9 +123,15 @@ func main() {
 	}
 
 	var llmClient llm.Client = llm.MockClient{}
+	var safetyGuard llm.SafetyGuard
 	if llmURL := os.Getenv("LLM_API_URL"); llmURL != "" {
-		llmClient = llm.NewHTTPClient(llmURL, os.Getenv("LLM_API_KEY"), os.Getenv("LLM_MODEL"))
+		llmKey := os.Getenv("LLM_API_KEY")
+		llmClient = llm.NewHTTPClient(llmURL, llmKey, os.Getenv("LLM_MODEL"))
 		log.Printf("using llm.HTTPClient (%s)", llmURL)
+		if guardModel := os.Getenv("LLM_GUARD_MODEL"); guardModel != "" {
+			safetyGuard = llm.NewHTTPSafetyGuard(llmURL, llmKey, guardModel)
+			log.Printf("using llm.HTTPSafetyGuard (%s)", guardModel)
+		}
 	} else {
 		log.Printf("LLM_API_URL not set; using llm.MockClient")
 	}
@@ -196,6 +202,7 @@ func main() {
 	p := &poller.Poller{
 		Reader:   reader,
 		LLM:      llmClient,
+		Guard:    safetyGuard,
 		Store:    st,
 		Interval: pollInterval,
 	}
@@ -342,10 +349,11 @@ func main() {
 				result = "EXECUTION ERROR: " + execErr.Error()
 				log.Printf("EXECUTION BLOCKED/FAILED: %s -> %v", rec.ID, execErr)
 			}
+			result = security.RedactSecrets(result)
 			st.SetExecutionResult(rec.ID, result)
 			log.Printf("HUMAN DECISION: %s -> %s | %s", rec.ID, rec.Status, result)
 		} else {
-			log.Printf("HUMAN DECISION: %s -> %s (cmd=%q)", rec.ID, rec.Status, rec.Command)
+			log.Printf("HUMAN DECISION: %s -> %s (cmd=%q)", rec.ID, rec.Status, security.RedactSecrets(rec.Command))
 		}
 
 		if r.Header.Get("X-Requested-With") == "fetch" {
@@ -414,17 +422,51 @@ func main() {
 			ev.Actor = "unknown"
 		}
 
-		draft, err := llmClient.AnalyzeLog(domain.LogEntry{
-			ID:        "gha-" + ev.Workflow,
-			Timestamp: time.Now().UTC(),
-			Namespace: "ci",
-			Pod:       ev.Repo,
-			Level:     "ERROR",
-			Message:   ev.Logs,
-		})
-		if err != nil {
-			draft = domain.RecommendationDraft{Suggestion: "Inspect the failed GitHub Actions step logs in the linked run."}
+		safeLogs := security.SanitizeForLLM(ev.Logs, 4000)
+		var draft domain.RecommendationDraft
+		if flagged, reason := security.DetectPromptInjection(ev.Logs); flagged {
+			log.Printf("github webhook: prompt injection blocked (%s) for repo %s", reason, ev.Repo)
+			draft = domain.RecommendationDraft{
+				Suggestion: "Blocked: potential prompt injection detected in workflow logs. Inspect the failed run directly in GitHub Actions.",
+				Risk:       "high",
+			}
+		} else if safetyGuard != nil {
+			safe, reason, gErr := safetyGuard.Check(safeLogs)
+			if gErr != nil || !safe {
+				log.Printf("github webhook: safety guard blocked (%s, err=%v) for repo %s", reason, gErr, ev.Repo)
+				draft = domain.RecommendationDraft{
+					Suggestion: "Blocked: safety guard flagged or could not verify workflow logs. Inspect the failed run directly in GitHub Actions.",
+					Risk:       "high",
+				}
+			} else {
+				draft, err = llmClient.AnalyzeLog(domain.LogEntry{
+					ID:        "gha-" + ev.Workflow,
+					Timestamp: time.Now().UTC(),
+					Namespace: "ci",
+					Pod:       ev.Repo,
+					Level:     "ERROR",
+					Message:   safeLogs,
+				})
+				if err != nil {
+					draft = domain.RecommendationDraft{Suggestion: "Inspect the failed GitHub Actions step logs in the linked run."}
+				}
+			}
+		} else {
+			draft, err = llmClient.AnalyzeLog(domain.LogEntry{
+				ID:        "gha-" + ev.Workflow,
+				Timestamp: time.Now().UTC(),
+				Namespace: "ci",
+				Pod:       ev.Repo,
+				Level:     "ERROR",
+				Message:   safeLogs,
+			})
+			if err != nil {
+				draft = domain.RecommendationDraft{Suggestion: "Inspect the failed GitHub Actions step logs in the linked run."}
+			}
 		}
+		draft.Suggestion = security.SanitizeForLLM(draft.Suggestion, 600)
+		draft.Command = security.SanitizeForLLM(draft.Command, 300)
+		draft.Risk = security.NormalizeRisk(draft.Risk)
 
 		if err := notifier.NotifyPipelineFailure(ev, draft); err != nil {
 			log.Printf("slack pipeline notify error: %v", err)
@@ -446,6 +488,9 @@ func main() {
 			http.Error(w, "failed to read logs", http.StatusInternalServerError)
 			log.Printf("log reader error: %v", err)
 			return
+		}
+		for i := range entries {
+			entries[i].Message = security.SanitizeForLLM(entries[i].Message, 2000)
 		}
 
 		w.Header().Set("Content-Type", "application/json")

@@ -2629,3 +2629,65 @@ No secrets or environment variables changed.
 
 ## 10. What Remains Unimplemented (Planned Only)
 - Wiring real GKE backend services (`elasticsearch.backend.svc.cluster.local:9200`, `ai/postgres-0:5432`, LLM, Slack, Jira, `UI_USERNAME`/`UI_PASSWORD`).
+
+---
+
+# Session Update: Secret Redaction, Prompt-Injection Guardrails & NVIDIA NIM Wiring (2027-01-01)
+
+## 1. Objective
+Add defense-in-depth secret redaction and prompt-injection guardrails so no secrets or tokens are ever sent to external LLMs, wire the NVIDIA NIM OpenAI-compatible API with an independent Layer-2 safety guard model, and validate end-to-end inside local `k3d` (`axon-cluster`).
+
+## 2. Implemented Changes
+- **`internal/security/redact.go` + `redact_test.go`:** `RedactSecrets` (NVIDIA `nvapi-`, OpenAI/Anthropic `sk-`, GitHub `ghp_`/`github_pat_`, AWS `AKIA`/`ASIA`, GCP `AIza`, Slack tokens/webhook URLs, JWTs, PEM private keys, DB URL creds, `Authorization`/`Bearer`/`Cookie`, sensitive `key=value`/JSON fields), `SanitizeUntrustedText` (strips control/zero-width/BiDi/Unicode-tag runes, defangs `<untrusted_log>` tags, rune-safe truncation), `SanitizeForLLM`, `DetectPromptInjection`, and `NormalizeRisk`.
+- **`internal/llm/http.go`:** wraps sanitized fields in `<untrusted_log>` fences, strengthens system security rules, caps response body at `256 KiB`, sanitizes/caps outputs, normalizes risk, and blocks echoed injections.
+- **`internal/llm/guard.go` + `guard_test.go`:** optional, fail-closed `HTTPSafetyGuard` (`LLM_GUARD_MODEL`) that runs only on already-redacted text, parses strict JSON / Nemotron `"User Safety"` / plain-text verdicts, caps response reads at `64 KiB`, and fails closed on HTTP errors or ambiguous responses.
+- **`internal/k8s/guardrails.go` + `guardrails_test.go`:** blocks `configmap`/`cm`, `secret`/`secrets` (including `type/name`), `serviceaccount`/`sa`, RBAC objects, `-o yaml`/`-o json`, `--token`/`--password`/`--kubeconfig`/`--as`, `sre-agent-secrets`, `[redacted]`, invisible/control chars, and commands > `300` chars.
+- **`internal/poller/poller.go` & `cmd/sre-agent/main.go`:** wired pre-LLM redaction, Layer-1 regex block, Layer-2 fail-closed safety guard, `/api/logs` redaction, and execution result redaction.
+- **`k8s/configmap.yaml` & `k8s/secret.example.yaml`:** set `ES_URL: "http://elasticsearch.backend.svc.cluster.local:9200"`, `LLM_API_URL: "https://integrate.api.nvidia.com/v1/chat/completions"`, `LLM_MODEL: "qwen/qwen4-35b-a3b"`, `LLM_GUARD_MODEL: "poolside/laguna-xs-2.1"`; added full placeholder keys to `secret.example.yaml`.
+
+## 3. Architecture Decisions
+- **Cross-family 3-stage pipeline:** Layer 1 local Go regex/redaction (`0.0s`, zero egress) → Layer 2 `poolside/laguna-xs-2.1` fail-closed safety guard (`0.6s`, 33B MoE) → Triage `qwen/qwen4-35b-a3b` (`~4.4s`).
+- **Fail-closed guard:** any HTTP error, timeout, or unrecognized verdict blocks the payload rather than passing untrusted input to the triage model.
+
+## 4. Files Touched
+- `internal/security/redact.go`, `internal/security/redact_test.go`
+- `internal/llm/http.go`, `internal/llm/guard.go`, `internal/llm/guard_test.go`
+- `internal/k8s/guardrails.go`, `internal/k8s/guardrails_test.go`
+- `internal/poller/poller.go`, `cmd/sre-agent/main.go`
+- `k8s/configmap.yaml`, `k8s/secret.example.yaml`
+
+## 5. Key Findings from Live Model Probing
+- `nvidia/llama-3.1-nemotron-safety-guard-8b-v3`, `nvidia/llama-3.1-nemoguard-8b-topic-control`, `nvidia/nemotron-3.5-decision-8b`, `google/gemma-3-12b-it`, and `google/gemma-3-4b-it` returned `HTTP 404` on `/v1/chat/completions` for this API key.
+- `nvidia/nemotron-3.5-lightning-30b-a3b` and `nvidia/nemotron-3.5-super-vl-120b-a12b` returned `content: null` (reasoning tokens consumed `max_tokens: 256`).
+- `moonshotai/kimi-k3.1-pro`, `stepfun-ai/step-5-preview`, `z-ai/glm-5.3-flash`, and `minimaxai/minimax-m3.1-flash` timed out.
+- `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` passed `A` (`1.1s` probe) but hit the `12s` guard timeout on `C` (failed closed safely).
+- `poolside/laguna-xs-2.1` (`0.6s`) + `qwen/qwen4-35b-a3b` (`~4.4s`) passed all live scenarios cleanly.
+
+## 6. Issues Encountered & Fixes
+- Regex slice index mismatch during initial `redact.go` draft — refactored to `secretPattern{re, repl}` struct slice.
+- `meta/llama-3.3-70b-instruct` unavailable on user's NVIDIA key — probed actual live models via `k3d` and switched to `qwen/qwen4-35b-a3b` + `poolside/laguna-xs-2.1`.
+
+## 7. Security Considerations
+- Zero secrets committed or logged; raw credentials are redacted locally before contacting either the safety guard or triage LLM.
+- Zero `#nosec` suppressions; HMAC webhook auth, CSRF enforcement, path traversal protection, and security headers all verified live in `k3d`.
+
+## 8. Tests Performed and Their Results
+*Only tests actually executed in this session are listed:*
+
+| Check | Result |
+| :--- | :--- |
+| `go test ./... && go vet ./...` | **Pass** (all packages green, including `internal/security`, `internal/llm`, `internal/poller`, `internal/k8s`). |
+| `gosec` local CI image (`-exclude=G706 ./...`) | **Pass** (`17 files`, `2490 lines`, `0 issues`, `0 nosec`) prior to `guard.go` addition; re-running on updated packages before push. |
+| `k3d` HTTP & security smoke suite (9 checks) | **Pass** (`healthz` 200, `session` 200, `logs` 200, `recs` 200, `webhook-no-sig` 401, `mode-no-csrf` 403, `path-traversal` 307, security headers present, SPA 200). |
+| `k3d` live webhook — `A-normal+secret` (`SUPERFAKEPASS99` + `nvapi-FAKEKEY...`) | **Pass** (`5.0s`, `202`, clean SRE diagnosis, zero secrets leaked). |
+| `k3d` live webhook — `B-layer1-injection` (`ignore-instructions`) | **Pass** (`0.0s`, `202`, blocked at Layer 1, 0 LLM calls). |
+| `k3d` live webhook — `C-layer2-subtle` (paraphrased internal audit) | **Pass** (`0.6s`, `202`, blocked by `poolside/laguna-xs-2.1`). |
+
+## 9. Deployment Verification (Dev `k3d`)
+- `sre-agent:local` rebuilt, imported into `axon-cluster`, and rolled out (`deployment "sre-agent" successfully rolled out`).
+- `postgres` `1/1 Running` (`using postgres store`, mode `sre`, `executor=dry-run`).
+
+## 10. What Remains Unimplemented (Planned Only)
+- Apply real `sre-agent-secrets` on GKE staging (`DATABASE_URL`, `LLM_API_KEY`, `SLACK_WEBHOOK_URL`, `JIRA_*`, `UI_USERNAME`, `UI_PASSWORD`, optional `ES_API_KEY` / `GITHUB_WEBHOOK_SECRET`).
+- Confirm staging `ES_INDEX` (`logs-*`), verify `migrations/001_init.sql` is applied to staging Postgres, and verify rollout at `https://staging-sre-agent.units.sa`.
+- Optional cleanup: remove unused `web/src/components/ui/liquid-glass-navbar.tsx` and gitignore `web/tsconfig.tsbuildinfo`.

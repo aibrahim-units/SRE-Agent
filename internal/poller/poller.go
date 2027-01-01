@@ -9,6 +9,7 @@ import (
 	"sre-agent/internal/k8s"
 	"sre-agent/internal/llm"
 	"sre-agent/internal/logs"
+	"sre-agent/internal/security"
 	"sre-agent/internal/store"
 )
 
@@ -17,6 +18,7 @@ import (
 type Poller struct {
 	Reader   logs.Reader
 	LLM      llm.Client
+	Guard    llm.SafetyGuard
 	Store    store.RecommendationStore
 	Interval time.Duration
 }
@@ -34,7 +36,58 @@ func (p *Poller) PollOnce() (int, error) {
 			continue
 		}
 
-		draft, err := p.LLM.AnalyzeLog(entry)
+		safeMsg := security.SanitizeForLLM(entry.Message, 2000)
+		safeEntry := entry
+		safeEntry.Message = safeMsg
+
+		if flagged, reason := security.DetectPromptInjection(entry.Message); flagged {
+			rec := domain.Recommendation{
+				ID:              "rec-" + entry.ID,
+				LogID:           entry.ID,
+				Namespace:       entry.Namespace,
+				Pod:             entry.Pod,
+				Issue:           safeMsg,
+				Suggestion:      "Blocked: potential prompt injection detected in log entry.",
+				Command:         "",
+				Risk:            "high",
+				Status:          "rejected",
+				ExecutionResult: "prompt injection blocked by guardrails: " + reason,
+				UpdatedAt:       time.Now().UTC(),
+			}
+			if p.Store.AddIfNew(rec) {
+				added++
+			}
+			continue
+		}
+
+		if p.Guard != nil {
+			safe, reason, gErr := p.Guard.Check(safeMsg)
+			if gErr != nil {
+				log.Printf("poller: safety guard error for log %s (fail-closed): %v", entry.ID, gErr)
+				continue
+			}
+			if !safe {
+				rec := domain.Recommendation{
+					ID:              "rec-" + entry.ID,
+					LogID:           entry.ID,
+					Namespace:       entry.Namespace,
+					Pod:             entry.Pod,
+					Issue:           safeMsg,
+					Suggestion:      "Blocked: secondary safety guard flagged this log entry.",
+					Command:         "",
+					Risk:            "high",
+					Status:          "rejected",
+					ExecutionResult: "blocked by safety guard: " + reason,
+					UpdatedAt:       time.Now().UTC(),
+				}
+				if p.Store.AddIfNew(rec) {
+					added++
+				}
+				continue
+			}
+		}
+
+		draft, err := p.LLM.AnalyzeLog(safeEntry)
 		if err != nil {
 			log.Printf("poller: llm error for log %s: %v", entry.ID, err)
 			continue
@@ -45,10 +98,10 @@ func (p *Poller) PollOnce() (int, error) {
 			LogID:      entry.ID,
 			Namespace:  entry.Namespace,
 			Pod:        entry.Pod,
-			Issue:      entry.Message,
-			Suggestion: draft.Suggestion,
-			Command:    draft.Command,
-			Risk:       draft.Risk,
+			Issue:      safeMsg,
+			Suggestion: security.SanitizeForLLM(draft.Suggestion, 600),
+			Command:    security.SanitizeForLLM(draft.Command, 300),
+			Risk:       security.NormalizeRisk(draft.Risk),
 			Status:     "pending",
 			UpdatedAt:  time.Now().UTC(),
 		}

@@ -37,6 +37,18 @@ func TestValidateCommand_BlocksUnsafeCommands(t *testing.T) {
 		"kubectl -n default get $(cat /etc/passwd)",
 		"kubectl -n default apply -f evil.yaml",
 		"kubectl --namespace=kube-system get pods",
+		"kubectl -n backend get configmap app-config",
+		"kubectl -n backend get cm/app-config",
+		"kubectl -n backend get secret/db-creds",
+		"kubectl -n backend get serviceaccount",
+		"kubectl -n backend get pods -o yaml",
+		"kubectl -n backend get pods --output=json",
+		"kubectl -n backend get pods --token=abc123",
+		"kubectl -n backend get pods --as=system:admin",
+		"kubectl -n backend get pods --kubeconfig=/tmp/kc",
+		"kubectl -n backend get pods\u200b",
+		"kubectl -n backend get pods " + strings.Repeat("a", 300),
+		"kubectl -n sre-agent get sre-agent-secrets",
 	}
 
 	for _, cmd := range blocked {
